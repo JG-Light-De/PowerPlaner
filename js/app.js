@@ -9,11 +9,15 @@ import {
   createProject, duplicateProject, getNode, childrenOf, ancestors, descendants,
   suppliedPhases, parentPhases, connectorPhaseCount, structureIssues, hasIssuesBelow,
   addNode, addOutlets, updateNode, removeNode, moveNode, nodeSummary, touch,
-} from "./model.js?v=0.1.1";
-import { listProjects, loadProject, saveProject, deleteProject, storageAvailable } from "./storage.js?v=0.1.1";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.1.1";
+  templateFromDistro, addDistroFromTemplate, templateSummary,
+} from "./model.js?v=0.2.0";
+import {
+  listProjects, loadProject, saveProject, deleteProject, storageAvailable,
+  listTemplates, saveTemplate, deleteTemplate,
+} from "./storage.js?v=0.2.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.2.0";
 
-const APP_VERSION = "0.1.1";
+const APP_VERSION = "0.2.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -79,6 +83,7 @@ window.addEventListener("hashchange", () => {
 });
 
 function render() {
+  const samePage = renderedHash === location.hash;
   renderedHash = location.hash;
   const route = parseRoute();
   if (saveTimer) flushSave();
@@ -92,7 +97,16 @@ function render() {
     project = null;
     renderList();
   }
-  window.scrollTo(0, 0);
+  if (!samePage) window.scrollTo(0, 0);
+}
+
+// Kurze Rückmeldung unten am Bildschirm.
+function toast(text) {
+  document.querySelectorAll(".toast").forEach(t => t.remove());
+  const el = h("div", { class: "toast", role: "status" }, text);
+  document.body.append(el);
+  setTimeout(() => el.classList.add("hide"), 2200);
+  setTimeout(() => el.remove(), 2800);
 }
 
 // ---------- Kopfzeile ----------
@@ -124,9 +138,41 @@ function renderList() {
             h("p", {}, "Noch keine Projekte."),
             h("p", { class: "muted" }, "Leg ein Projekt an und bau darin dein Stromnetz auf: Einspeisung, Unterverteilungen, Abgänge und Gruppen."))
         : h("ul", { class: "project-list" }, projects.map(projectCard)),
+      renderTemplateSection(),
       h("p", { class: "muted small footer-note" },
         "Alle Daten bleiben nur in diesem Browser auf diesem Gerät. Export als Datei kommt in Schritt 5."),
     ),
+  );
+}
+
+function renderTemplateSection() {
+  const templates = listTemplates();
+  return h("section", { class: "templates" },
+    h("div", { class: "list-head" }, h("h1", {}, "Meine Verteiler")),
+    templates.length === 0
+      ? h("div", { class: "empty" },
+          h("p", {}, "Noch keine eigenen Verteiler gespeichert."),
+          h("p", { class: "muted" },
+            "So geht's: In einem Projekt eine Unterverteilung mit ihren Abgängen anlegen und unten auf „Als meinen Verteiler speichern“ tippen. Danach kannst du sie in jedem Projekt mit einem Tipp einfügen."))
+      : h("ul", { class: "project-list" }, templates.map(t =>
+          h("li", { class: "project-card" },
+            h("div", { class: "project-main" },
+              h("strong", {}, t.name),
+              h("span", { class: "muted" }, templateSummary(t)),
+              t.note && h("span", { class: "muted small" }, t.note),
+            ),
+            h("div", { class: "project-actions" },
+              h("button", { class: "btn small", onclick: () => {
+                const name = prompt("Neuer Name für den Verteiler:", t.name);
+                if (name && name.trim()) { saveTemplate({ ...t, name: name.trim() }); renderList(); }
+              } }, "Umbenennen"),
+              h("button", { class: "btn small danger", onclick: () => {
+                if (confirm(`„${t.name}“ aus „Meine Verteiler“ löschen? Projekte, in denen er schon steckt, bleiben unverändert.`)) {
+                  deleteTemplate(t.id); renderList();
+                }
+              } }, "Löschen"),
+            ),
+          ))),
   );
 }
 
@@ -334,9 +380,22 @@ function renderNodeDetail(node) {
     h("div", { class: "danger-zone" },
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, -1); scheduleSave(); render(); } }, "↑ Nach oben"),
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, 1); scheduleSave(); render(); } }, "↓ Nach unten"),
+      node.type === "distro" && h("button", { class: "btn small", onclick: () => saveAsTemplate(node) }, "★ Als meinen Verteiler speichern"),
       h("button", { class: "btn small danger", onclick: () => deleteNode(node) }, `${type.label} löschen`),
     ),
   );
+}
+
+function saveAsTemplate(distro) {
+  const name = prompt("Unter welchem Namen soll der Verteiler gespeichert werden?", distro.name);
+  if (!name || !name.trim()) return;
+  const existing = listTemplates().find(t => t.name.toLowerCase() === name.trim().toLowerCase());
+  if (existing && !confirm(`„${existing.name}“ gibt es schon. Überschreiben?`)) return;
+  const tpl = templateFromDistro(project, distro.id, name.trim());
+  if (existing) tpl.id = existing.id;
+  saveTemplate(tpl);
+  toast(`„${tpl.name}“ gespeichert. Du findest ihn jetzt beim Einfügen und auf der Startseite.`);
+  render();
 }
 
 function nodeFields(node) {
@@ -444,10 +503,35 @@ function renderChildren(node) {
       : h("p", { class: "muted" }, emptyText(node.type)),
     node.type === "distro"
       ? outletAdder(node)
-      : h("div", { class: "add-row" },
-          allowed.includes("distro") && h("button", { class: "btn", onclick: () => addAndOpen("distro", node.id) }, "+ Unterverteilung"),
-          allowed.includes("group") && h("button", { class: "btn", onclick: () => addAndOpen("group", node.id) }, "+ Gruppe"),
-        ),
+      : [
+          h("div", { class: "add-row" },
+            allowed.includes("distro") && h("button", { class: "btn", onclick: () => addAndOpen("distro", node.id) }, "+ Leere Unterverteilung"),
+            allowed.includes("group") && h("button", { class: "btn", onclick: () => addAndOpen("group", node.id) }, "+ Gruppe"),
+          ),
+          allowed.includes("distro") && templatePicker(node),
+        ],
+  );
+}
+
+function templatePicker(parent) {
+  const templates = listTemplates();
+  if (!templates.length) {
+    return h("p", { class: "muted small" }, "Tipp: Verteiler, die du besitzt, kannst du einmal anlegen und als „meinen Verteiler“ speichern. Dann fügst du sie hier mit einem Tipp ein.");
+  }
+  const select = h("select", {},
+    h("option", { value: "" }, "Verteiler auswählen …"),
+    templates.map(t => h("option", { value: t.id }, `${t.name} (${templateSummary(t)})`)));
+  return h("div", { class: "adder" },
+    h("div", { class: "adder-title" }, "Einen meiner Verteiler einstecken"),
+    select,
+    h("button", { class: "btn primary", onclick: () => {
+      const tpl = templates.find(t => t.id === select.value);
+      if (!tpl) { select.focus(); return; }
+      const d = addDistroFromTemplate(project, parent.id, tpl);
+      flushSave();
+      go(projectHash(project.id, d.id));
+      toast(`„${tpl.name}“ mit ${tpl.outlets.length} Abgängen eingefügt.`);
+    } }, "+ Einfügen"),
   );
 }
 
@@ -473,6 +557,7 @@ function outletAdder(distro) {
 
   return h("div", { class: "adder" },
     h("div", { class: "adder-title" }, "Abgänge hinzufügen"),
+    h("p", { class: "muted small" }, "Trag hier ein, welche Steckdosen der Verteiler hat. Für jeden Stecker-Typ einmal: Typ wählen, Anzahl eintragen, „Hinzufügen“ tippen. Beispiel: erst 3x Schuko, dann 1x CEE 16 A rot, dann 1x CEE 32 A rot."),
     h("div", { class: "row-3" },
       field("Typ", select),
       field("Anzahl", countInput),
@@ -485,9 +570,10 @@ function outletAdder(distro) {
         addOutlets(project, distro.id, connector, n, Number(fuseInput.value) || CONNECTORS[connector].fuse);
         scheduleSave();
         render();
+        toast(`${n}x ${CONNECTORS[connector].label} hinzugefügt.`);
       },
     }, "+ Hinzufügen"),
-    h("p", { class: "muted small" }, "Einphasige Abgänge werden reihum auf L1, L2, L3 gelegt. Pass die Phase danach an, so wie sie auf dem Verteiler beschriftet ist."),
+    h("p", { class: "muted small" }, "Einphasige Abgänge (z. B. Schuko) werden reihum auf L1, L2, L3 gelegt. Stimmt das nicht mit der Beschriftung am Verteiler überein, tipp den Abgang oben in der Liste an und ändere die Phase."),
   );
 }
 

@@ -326,3 +326,46 @@ export function nodeSummary(project, node) {
       return "";
   }
 }
+
+// ---------- Eigene Verteiler (Vorlagen) ----------
+// Eine Vorlage beschreibt einen Verteiler, den du besitzt: Eingang, Absicherung und seine Abgänge.
+// Vorlagen gelten für alle Projekte und werden später mit der Gerätebibliothek exportiert.
+
+const OUTLET_FIELDS = ["name", "connector", "fuse", "phase", "characteristic", "rcd", "note"];
+
+export function templateFromDistro(project, distroId, name) {
+  const d = getNode(project, distroId);
+  return {
+    id: uid("t"),
+    name: name || d.name,
+    connector: d.connector,
+    fuse: d.fuse,
+    note: d.note || "",
+    outlets: childrenOf(project, distroId)
+      .filter(n => n.type === "outlet")
+      .map(o => Object.fromEntries(OUTLET_FIELDS.map(f => [f, o[f]]))),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export function addDistroFromTemplate(project, parentId, tpl) {
+  const distro = addNode(project, "distro", parentId, {
+    name: tpl.name, connector: tpl.connector, fuse: tpl.fuse, note: tpl.note || "", templateId: tpl.id,
+  });
+  for (const o of tpl.outlets || []) {
+    addNode(project, "outlet", distro.id, { ...o });
+  }
+  return distro;
+}
+
+export function templateSummary(tpl) {
+  const counts = new Map();
+  for (const o of tpl.outlets || []) {
+    const key = (CONNECTORS[o.connector] || {}).short || o.connector;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const outs = [...counts].map(([k, n]) => `${n}x ${k}`).join(", ");
+  const c = CONNECTORS[tpl.connector];
+  const input = c ? c.label + (Number(tpl.fuse) !== c.fuse ? ` (${tpl.fuse} A)` : "") : "";
+  return [input, outs || "keine Abgänge"].filter(Boolean).join(" → ");
+}

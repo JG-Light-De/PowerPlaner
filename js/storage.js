@@ -1,7 +1,7 @@
 // PowerPlaner – Speichern im Browser (localStorage).
 // Jedes Projekt liegt unter einem eigenen Schlüssel, damit ein kaputtes Projekt nicht alle anderen mitreißt.
 
-import { normalizeProject } from "./model.js?v=0.1.1";
+import { normalizeProject } from "./model.js?v=0.2.0";
 
 const PREFIX = "powerplaner.v1.";
 const INDEX_KEY = PREFIX + "projects";
@@ -69,4 +69,23 @@ export function saveProject(project) {
 export function deleteProject(id) {
   try { localStorage.removeItem(projectKey(id)); } catch { /* ignorieren */ }
   write(INDEX_KEY, readIndex().filter(x => x !== id));
+}
+
+// ---------- Eigene Verteiler (Vorlagen) ----------
+
+const TEMPLATES_KEY = PREFIX + "templates";
+
+export function listTemplates() {
+  const list = read(TEMPLATES_KEY);
+  return (Array.isArray(list) ? list : []).sort((a, b) => a.name.localeCompare(b.name, "de"));
+}
+
+export function saveTemplate(tpl) {
+  const list = listTemplates().filter(t => t.id !== tpl.id);
+  list.push(tpl);
+  return write(TEMPLATES_KEY, list);
+}
+
+export function deleteTemplate(id) {
+  write(TEMPLATES_KEY, listTemplates().filter(t => t.id !== id));
 }
