@@ -10,14 +10,18 @@ import {
   suppliedPhases, parentPhases, connectorPhaseCount, structureIssues, hasIssuesBelow,
   addNode, addOutlets, updateNode, removeNode, moveNode, nodeSummary, touch,
   templateFromDistro, addDistroFromTemplate, templateSummary,
-} from "./model.js?v=0.2.0";
+  groupBlocks, groupWatts, groupDeviceCount, deviceWatts, ampsFor, formatWatts, formatAmps,
+  addDevice, updateDevice, removeDevice, addCircuit, updateCircuit, removeCircuit, splitGroup, mergeGroup,
+  knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
+  createTemplate, templatePhases, addTemplateOutlets,
+} from "./model.js?v=0.3.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
-  listTemplates, saveTemplate, deleteTemplate,
-} from "./storage.js?v=0.2.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.2.0";
+  listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
+} from "./storage.js?v=0.3.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.3.0";
 
-const APP_VERSION = "0.2.0";
+const APP_VERSION = "0.3.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -61,6 +65,9 @@ function parseRoute() {
   if (parts[0] === "p" && parts[1]) {
     return { view: "project", projectId: parts[1], nodeId: parts[2] === "n" ? parts[3] : null };
   }
+  if (parts[0] === "bib") {
+    return { view: "library", tab: parts[1] === "verteiler" ? "distros" : "devices", templateId: parts[1] === "verteiler" ? parts[2] : null };
+  }
   return { view: "list" };
 }
 
@@ -93,6 +100,10 @@ function render() {
     const node = route.nodeId ? getNode(project, route.nodeId) : null;
     if (route.nodeId && !node) { go(projectHash(project.id)); return; }
     renderProject(node);
+  } else if (route.view === "library") {
+    project = null;
+    if (route.templateId) renderTemplateEditor(route.templateId);
+    else renderLibrary(route.tab);
   } else {
     project = null;
     renderList();
@@ -138,41 +149,28 @@ function renderList() {
             h("p", {}, "Noch keine Projekte."),
             h("p", { class: "muted" }, "Leg ein Projekt an und bau darin dein Stromnetz auf: Einspeisung, Unterverteilungen, Abgänge und Gruppen."))
         : h("ul", { class: "project-list" }, projects.map(projectCard)),
-      renderTemplateSection(),
+      renderLibraryCard(),
       h("p", { class: "muted small footer-note" },
         "Alle Daten bleiben nur in diesem Browser auf diesem Gerät. Export als Datei kommt in Schritt 5."),
     ),
   );
 }
 
-function renderTemplateSection() {
-  const templates = listTemplates();
+function renderLibraryCard() {
+  const lib = loadLibrary();
+  const tpls = listTemplates();
   return h("section", { class: "templates" },
-    h("div", { class: "list-head" }, h("h1", {}, "Meine Verteiler")),
-    templates.length === 0
-      ? h("div", { class: "empty" },
-          h("p", {}, "Noch keine eigenen Verteiler gespeichert."),
-          h("p", { class: "muted" },
-            "So geht's: In einem Projekt eine Unterverteilung mit ihren Abgängen anlegen und unten auf „Als meinen Verteiler speichern“ tippen. Danach kannst du sie in jedem Projekt mit einem Tipp einfügen."))
-      : h("ul", { class: "project-list" }, templates.map(t =>
-          h("li", { class: "project-card" },
-            h("div", { class: "project-main" },
-              h("strong", {}, t.name),
-              h("span", { class: "muted" }, templateSummary(t)),
-              t.note && h("span", { class: "muted small" }, t.note),
-            ),
-            h("div", { class: "project-actions" },
-              h("button", { class: "btn small", onclick: () => {
-                const name = prompt("Neuer Name für den Verteiler:", t.name);
-                if (name && name.trim()) { saveTemplate({ ...t, name: name.trim() }); renderList(); }
-              } }, "Umbenennen"),
-              h("button", { class: "btn small danger", onclick: () => {
-                if (confirm(`„${t.name}“ aus „Meine Verteiler“ löschen? Projekte, in denen er schon steckt, bleiben unverändert.`)) {
-                  deleteTemplate(t.id); renderList();
-                }
-              } }, "Löschen"),
-            ),
-          ))),
+    h("div", { class: "list-head" }, h("h1", {}, "Bibliothek")),
+    h("div", { class: "lib-cards" },
+      h("a", { class: "project-card lib-card", href: "#/bib/geraete" },
+        h("strong", {}, "Geräte"),
+        h("span", { class: "muted" }, lib.devices.length ? `${lib.devices.length} Gerätetypen mit Leistung` : "Scheinwerfer und Verbraucher mit Watt anlegen"),
+        h("span", { class: "chevron" }, "›")),
+      h("a", { class: "project-card lib-card", href: "#/bib/verteiler" },
+        h("strong", {}, "Meine Verteiler"),
+        h("span", { class: "muted" }, tpls.length ? `${tpls.length} Verteiler` : "Deine Stromverteiler mit allen Abgängen anlegen"),
+        h("span", { class: "chevron" }, "›")),
+    ),
   );
 }
 
@@ -376,7 +374,7 @@ function renderNodeDetail(node) {
     issues.length > 0 && h("ul", { class: "issues" },
       issues.map(i => h("li", { class: `notice ${i.level}` }, i.text))),
     h("div", { class: "form" }, nodeFields(node)),
-    renderChildren(node),
+    node.type === "group" ? renderDevices(node) : renderChildren(node),
     h("div", { class: "danger-zone" },
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, -1); scheduleSave(); render(); } }, "↑ Nach oben"),
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, 1); scheduleSave(); render(); } }, "↓ Nach unten"),
@@ -394,7 +392,7 @@ function saveAsTemplate(distro) {
   const tpl = templateFromDistro(project, distro.id, name.trim());
   if (existing) tpl.id = existing.id;
   saveTemplate(tpl);
-  toast(`„${tpl.name}“ gespeichert. Du findest ihn jetzt beim Einfügen und auf der Startseite.`);
+  toast(`„${tpl.name}“ gespeichert. Du findest ihn jetzt in der Bibliothek unter „Meine Verteiler“.`);
   render();
 }
 
@@ -482,7 +480,6 @@ function nodeFields(node) {
             })),
           h("span", { class: "muted small" }, "Antippen zum An- und Abwählen. Nur Phasen, die am Abgang anliegen, sind wählbar.")),
         note,
-        h("div", { class: "notice info" }, "Geräte und Stromkreise trägst du hier ab Schritt 2 ein."),
       ];
     }
     default:
@@ -516,7 +513,7 @@ function renderChildren(node) {
 function templatePicker(parent) {
   const templates = listTemplates();
   if (!templates.length) {
-    return h("p", { class: "muted small" }, "Tipp: Verteiler, die du besitzt, kannst du einmal anlegen und als „meinen Verteiler“ speichern. Dann fügst du sie hier mit einem Tipp ein.");
+    return h("p", { class: "muted small" }, "Tipp: Leg deine eigenen Verteiler einmal in der Bibliothek unter „Meine Verteiler“ an. Dann steckst du sie hier mit einem Tipp ein.");
   }
   const select = h("select", {},
     h("option", { value: "" }, "Verteiler auswählen …"),
@@ -533,6 +530,145 @@ function templatePicker(parent) {
       toast(`„${tpl.name}“ mit ${tpl.outlets.length} Abgängen eingefügt.`);
     } }, "+ Einfügen"),
   );
+}
+
+// ---------- Geräte einer Gruppe ----------
+
+function renderDevices(group) {
+  const blocks = groupBlocks(group);
+  const circuits = group.circuits || [];
+  const total = groupWatts(group);
+  const s = project.settings;
+  const lib = sortLibrary(loadLibrary().devices);
+  const libNames = new Set(lib.map(libraryDisplayName));
+  const known = knownDevices([project, ...listProjects().filter(p => p.id !== project.id).map(p => loadProject(p.id)).filter(Boolean)])
+    .filter(k => !libNames.has(k.name));
+  const datalist = h("datalist", { id: "known-devices" },
+    lib.map(t => h("option", { value: libraryDisplayName(t), dataset: { lib: t.id, watts: t.watts } }, `${t.watts} W · Bibliothek`)),
+    known.map(k => h("option", { value: k.name, dataset: { watts: k.watts } }, `${k.watts} W`)));
+  const changed = () => { scheduleSave(); render(); };
+
+  const splitBtn = n => h("button", { class: "btn small", onclick: () => {
+    if (circuits.length && !confirm(`Gruppe neu in ${n} Kreise aufteilen? Die bisherige Aufteilung wird ersetzt.`)) return;
+    splitGroup(project, group.id, n); changed(); toast(`In ${n} Stromkreise aufgeteilt.`);
+  } }, `In ${n} Kreise teilen`);
+
+  return h("section", { class: "children devices" },
+    datalist,
+    h("div", { class: "section-head" },
+      h("h2", {}, "Geräte"),
+      h("span", { class: "sum" }, groupDeviceCount(group) ? `${groupDeviceCount(group)} Stk · ${formatWatts(total)} · ${formatAmps(ampsFor(total, s))}` : ""),
+    ),
+    h("div", { class: "circuit-tools" },
+      h("p", { class: "muted small" }, circuits.length
+        ? "Jeder Stromkreis kommt später komplett auf eine Phase."
+        : "Ohne Stromkreise kommt die ganze Gruppe auf eine Phase. Willst du sie auf mehrere Phasen verteilen, teil sie in Kreise."),
+      h("div", { class: "add-row compact" },
+        group.devices && group.devices.length > 0 && [splitBtn(2), splitBtn(3)],
+        h("button", { class: "btn small", onclick: () => { addCircuit(project, group.id); changed(); } }, "+ Stromkreis"),
+        circuits.length > 0 && h("button", { class: "btn small", onclick: () => {
+          if (confirm("Alle Stromkreise auflösen? Die Geräte bleiben erhalten.")) { mergeGroup(project, group.id); changed(); }
+        } }, "Kreise auflösen"),
+      ),
+    ),
+    blocks.map(b => renderBlock(group, b, circuits)),
+  );
+}
+
+function renderBlock(group, block, circuits) {
+  const s = project.settings;
+  const changed = () => { scheduleSave(); render(); };
+  const c = block.circuit;
+  return h("div", { class: "block" + (c ? " circuit" : "") },
+    h("div", { class: "block-head" },
+      c
+        ? h("input", { type: "text", class: "block-name", value: c.name, "aria-label": "Name des Stromkreises",
+            oninput: e => { updateCircuit(project, group.id, c.id, { name: e.target.value }); scheduleSave(); } })
+        : h("strong", { class: "block-name" }, block.name),
+      h("span", { class: "block-sum" }, `${formatWatts(block.watts)} · ${formatAmps(ampsFor(block.watts, s))}`),
+      c && h("button", { class: "icon-del", title: "Stromkreis löschen", "aria-label": "Stromkreis löschen", onclick: () => {
+        if (confirm(`„${c.name}“ löschen? Die Geräte darin bleiben in der Gruppe, nur ohne Kreis.`)) {
+          removeCircuit(project, group.id, c.id); changed();
+        }
+      } }, "×"),
+    ),
+    block.devices.length
+      ? h("div", { class: "device-list" }, block.devices.map(d => deviceRow(group, d, circuits)))
+      : h("p", { class: "muted small block-empty" }, "Noch keine Geräte in diesem Block."),
+    deviceAdder(group, c ? c.id : null),
+  );
+}
+
+function deviceRow(group, d, circuits) {
+  const changed = () => { scheduleSave(); render(); };
+  const upd = (changes, rerender) => { updateDevice(project, group.id, d.id, changes); if (rerender) changed(); else scheduleSave(); };
+  return h("div", { class: "device-row" },
+    h("input", { type: "text", class: "dev-name", value: d.name, "aria-label": "Gerät", list: "known-devices",
+      oninput: e => upd({ name: e.target.value }) }),
+    h("label", { class: "dev-num" }, h("span", {}, "Stück"),
+      h("input", { type: "number", min: 1, step: 1, inputmode: "numeric", value: d.qty, onchange: e => upd({ qty: e.target.value }, true) })),
+    h("label", { class: "dev-num" }, h("span", {}, "Watt je Stück"),
+      h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", value: d.watts, onchange: e => upd({ watts: e.target.value }, true) })),
+    h("span", { class: "dev-total" }, formatWatts(deviceWatts(d))),
+    circuits.length > 0 && h("label", { class: "dev-circuit" }, h("span", {}, "Kreis"),
+      h("select", { onchange: e => upd({ circuitId: e.target.value || null }, true) },
+        h("option", { value: "" }, "–"),
+        circuits.map(c => h("option", { value: c.id, selected: d.circuitId === c.id }, c.name)))),
+    h("div", { class: "dev-actions" },
+      !d.typeId && h("button", { class: "icon-btn-small", title: "In die Bibliothek übernehmen", "aria-label": "In die Bibliothek übernehmen",
+        onclick: () => addToLibrary(group, d) }, "★"),
+      h("button", { class: "icon-del", title: "Gerät löschen", "aria-label": "Gerät löschen", onclick: () => {
+        removeDevice(project, group.id, d.id); changed();
+      } }, "×"),
+    ),
+  );
+}
+
+function addToLibrary(group, d) {
+  const lib = loadLibrary();
+  const existing = lib.devices.find(t => libraryDisplayName(t).toLowerCase() === d.name.trim().toLowerCase());
+  if (existing) {
+    updateDevice(project, group.id, d.id, { typeId: existing.id });
+    toast(`„${libraryDisplayName(existing)}“ ist schon in der Bibliothek und jetzt verknüpft.`);
+  } else {
+    const t = createLibraryDevice({ name: d.name, watts: d.watts });
+    lib.devices.push(t);
+    saveLibrary(lib);
+    updateDevice(project, group.id, d.id, { typeId: t.id });
+    toast(`„${d.name}“ mit ${d.watts} W in die Bibliothek übernommen.`);
+  }
+  scheduleSave();
+  render();
+}
+
+function deviceAdder(group, circuitId) {
+  const name = h("input", { type: "text", placeholder: "Gerät, z. B. Spot 300", list: "known-devices", "aria-label": "Neues Gerät",
+    oninput: e => {
+      const opt = findKnown(e.target.value);
+      if (opt) watts.value = opt.dataset.watts;
+    } });
+  const qty = h("input", { type: "number", min: 1, step: 1, inputmode: "numeric", value: 1, "aria-label": "Stück" });
+  const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt", "aria-label": "Watt je Stück" });
+  const add = () => {
+    if (!name.value.trim()) { name.focus(); return; }
+    if (!watts.value) { watts.focus(); toast("Bitte die Leistung in Watt eintragen."); return; }
+    const opt = findKnown(name.value);
+    const typeId = opt && opt.dataset.lib ? opt.dataset.lib : null;
+    addDevice(project, group.id, { name: name.value, watts: watts.value, qty: qty.value, circuitId, typeId });
+    scheduleSave();
+    render();
+  };
+  const onEnter = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
+  [name, qty, watts].forEach(el => el.addEventListener("keydown", onEnter));
+  return h("div", { class: "device-adder" },
+    name,
+    h("label", { class: "dev-num" }, h("span", {}, "Stück"), qty),
+    h("label", { class: "dev-num" }, h("span", {}, "Watt je Stück"), watts),
+    h("button", { class: "btn primary small", onclick: add }, "+ Gerät"),
+  );
+  function findKnown(n) {
+    return [...document.querySelectorAll("#known-devices option")].find(o => o.value === n.trim()) || null;
+  }
 }
 
 function emptyText(type) {
@@ -613,6 +749,197 @@ function deleteNode(node) {
   removeNode(project, node.id);
   flushSave();
   go(projectHash(project.id, parentId));
+}
+
+// ---------- Bibliothek ----------
+
+function libraryTabs(tab) {
+  return h("div", { class: "tabs", role: "tablist" },
+    h("a", { class: "tab" + (tab === "devices" ? " active" : ""), href: "#/bib/geraete", role: "tab" }, "Geräte"),
+    h("a", { class: "tab" + (tab === "distros" ? " active" : ""), href: "#/bib/verteiler", role: "tab" }, "Meine Verteiler"),
+  );
+}
+
+function renderLibrary(tab) {
+  clear(root);
+  root.append(
+    topbar({ title: "Bibliothek", back: "#/" }),
+    h("main", { class: "page" },
+      libraryTabs(tab),
+      tab === "devices" ? renderLibraryDevices() : renderLibraryDistros(),
+    ),
+  );
+}
+
+let libFilter = "";
+
+function renderLibraryDevices() {
+  const lib = loadLibrary();
+  const save = rerender => { saveLibrary(lib); if (rerender) render(); };
+  const q = libFilter.trim().toLowerCase();
+  const list = sortLibrary(lib.devices).filter(d => !q || libraryDisplayName(d).toLowerCase().includes(q));
+
+  const man = h("input", { type: "text", placeholder: "Hersteller", "aria-label": "Hersteller" });
+  const name = h("input", { type: "text", placeholder: "Modell / Name", "aria-label": "Name" });
+  const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt (max.)", "aria-label": "Watt" });
+  const add = () => {
+    if (!name.value.trim()) { name.focus(); return; }
+    if (!watts.value) { watts.focus(); toast("Bitte die maximale Leistung in Watt eintragen."); return; }
+    lib.devices.push(createLibraryDevice({ manufacturer: man.value, name: name.value, watts: watts.value }));
+    save(true);
+    toast("Gerät gespeichert.");
+    setTimeout(() => document.querySelector(".lib-adder input")?.focus(), 0);
+  };
+  [man, name, watts].forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } }));
+
+  const search = h("input", { type: "search", placeholder: "Suchen …", value: libFilter, "aria-label": "Suchen",
+    oninput: e => {
+      libFilter = e.target.value;
+      const pos = e.target.selectionStart;
+      render();
+      const el = document.querySelector(".lib-search");
+      if (el) { el.focus(); el.setSelectionRange(pos, pos); }
+    } });
+  search.classList.add("lib-search");
+
+  return h("div", { class: "library" },
+    h("p", { class: "muted" }, "Gerätetypen mit ihrer maximalen Leistung laut Datenblatt. In einer Gruppe wählst du sie dann beim Eintippen aus, die Watt kommen automatisch mit."),
+    h("div", { class: "adder lib-adder" },
+      h("div", { class: "adder-title" }, "Neues Gerät"),
+      h("div", { class: "row-3 lib-row" }, man, name, watts),
+      h("button", { class: "btn primary", onclick: add }, "+ In Bibliothek speichern"),
+    ),
+    lib.devices.length > 6 && search,
+    list.length
+      ? h("div", { class: "lib-list" }, list.map(d => h("div", { class: "lib-item" },
+          h("input", { type: "text", value: d.manufacturer, placeholder: "Hersteller", "aria-label": "Hersteller",
+            onchange: e => { d.manufacturer = e.target.value.trim(); save(); } }),
+          h("input", { type: "text", value: d.name, class: "lib-name", "aria-label": "Name",
+            onchange: e => { d.name = e.target.value.trim() || d.name; save(); } }),
+          h("label", { class: "dev-num" }, h("span", {}, "Watt"),
+            h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", value: d.watts,
+              onchange: e => { d.watts = Math.max(0, Number(e.target.value) || 0); save(); } })),
+          h("button", { class: "icon-del", title: "Löschen", "aria-label": "Gerät löschen", onclick: () => {
+            if (!confirm(`„${libraryDisplayName(d)}“ aus der Bibliothek löschen? In Projekten bleibt es mit seinen Watt erhalten.`)) return;
+            lib.devices = lib.devices.filter(x => x.id !== d.id); save(true);
+          } }, "×"),
+        )))
+      : h("div", { class: "empty" }, h("p", {}, q ? "Nichts gefunden." : "Noch keine Geräte in der Bibliothek.")),
+  );
+}
+
+function renderLibraryDistros() {
+  const tpls = listTemplates();
+  return h("div", { class: "library" },
+    h("p", { class: "muted" }, "Deine Stromverteiler mit Eingang, Absicherung und allen Abgängen. In einem Projekt steckst du sie dann mit einem Tipp an eine Einspeisung oder einen Abgang."),
+    h("div", { class: "add-row" },
+      h("button", { class: "btn primary", onclick: () => {
+        const t = createTemplate(`Verteiler ${tpls.length + 1}`);
+        saveTemplate(t);
+        go(`#/bib/verteiler/${t.id}`);
+      } }, "+ Neuer Verteiler"),
+    ),
+    tpls.length
+      ? h("ul", { class: "project-list" }, tpls.map(t => h("li", { class: "project-card" },
+          h("a", { class: "project-main", href: `#/bib/verteiler/${t.id}` },
+            h("strong", {}, t.name),
+            h("span", { class: "muted" }, templateSummary(t)),
+            t.note && h("span", { class: "muted small" }, t.note)),
+          h("div", { class: "project-actions" },
+            h("button", { class: "btn small", onclick: () => {
+              const copy = { ...JSON.parse(JSON.stringify(t)), id: createTemplate().id, name: t.name + " (Kopie)" };
+              saveTemplate(copy); render();
+            } }, "Duplizieren"),
+            h("button", { class: "btn small danger", onclick: () => {
+              if (confirm(`„${t.name}“ löschen? Projekte, in denen er schon steckt, bleiben unverändert.`)) { deleteTemplate(t.id); render(); }
+            } }, "Löschen")),
+        )))
+      : h("div", { class: "empty" }, h("p", {}, "Noch keine Verteiler angelegt.")),
+  );
+}
+
+function renderTemplateEditor(id) {
+  const tpl = getTemplate(id);
+  if (!tpl) { go("#/bib/verteiler"); return; }
+  const save = rerender => { tpl.updatedAt = new Date().toISOString(); saveTemplate(tpl); if (rerender) render(); };
+  const single = CONNECTORS[tpl.connector] && CONNECTORS[tpl.connector].phases === 1;
+  const avail = templatePhases(tpl);
+
+  clear(root);
+  root.append(
+    topbar({ title: tpl.name || "Verteiler", back: "#/bib/verteiler",
+      right: h("span", { class: "save-state" }, "Gespeichert") }),
+    h("main", { class: "page" },
+      h("nav", { class: "breadcrumb" },
+        h("a", { href: "#/bib/verteiler" }, "Meine Verteiler"), h("span", { class: "sep" }, "›"),
+        h("span", { class: "current" }, tpl.name)),
+      h("div", { class: "form" },
+        field("Name", h("input", { type: "text", class: "big", value: tpl.name,
+          oninput: e => { tpl.name = e.target.value; save(); document.querySelector(".topbar-title").textContent = tpl.name; } })),
+        h("div", { class: "row-2" },
+          field("Eingang", h("select", { onchange: e => { tpl.connector = e.target.value; tpl.fuse = CONNECTORS[tpl.connector].fuse; save(true); } },
+            Object.entries(CONNECTORS).map(([k, c]) => h("option", { value: k, selected: tpl.connector === k }, c.label)))),
+          numberField("Absicherung (A)", tpl.fuse, v => { tpl.fuse = v; save(); }, { min: 0, max: 1000, step: 1 }),
+        ),
+        textArea("Notiz (z. B. Inventarnummer)", tpl.note, v => { tpl.note = v; save(); }),
+      ),
+      h("section", { class: "children" },
+        h("div", { class: "section-head" }, h("h2", {}, `Abgänge (${tpl.outlets.length})`)),
+        tpl.outlets.length
+          ? h("div", { class: "device-list" }, tpl.outlets.map((o, i) => templateOutletRow(tpl, o, i, avail, save)))
+          : h("p", { class: "muted" }, "Noch keine Abgänge."),
+        templateOutletAdder(tpl, single, save),
+      ),
+      h("div", { class: "danger-zone" },
+        h("a", { class: "btn", href: "#/bib/verteiler" }, "Fertig"),
+        h("button", { class: "btn small danger", onclick: () => {
+          if (confirm(`„${tpl.name}“ löschen?`)) { deleteTemplate(tpl.id); go("#/bib/verteiler"); }
+        } }, "Verteiler löschen")),
+    ),
+  );
+}
+
+function templateOutletRow(tpl, o, i, avail, save) {
+  const isSingle = CONNECTORS[o.connector] && CONNECTORS[o.connector].phases === 1;
+  return h("div", { class: "outlet-row" },
+    h("input", { type: "text", class: "dev-name", value: o.name, "aria-label": "Name des Abgangs",
+      oninput: e => { o.name = e.target.value; save(); } }),
+    h("label", { class: "dev-circuit" }, h("span", {}, "Typ"),
+      h("select", { onchange: e => { o.connector = e.target.value; o.fuse = CONNECTORS[o.connector].fuse; save(true); } },
+        Object.entries(CONNECTORS).map(([k, c]) => h("option", { value: k, selected: o.connector === k }, c.label)))),
+    h("label", { class: "dev-num" }, h("span", {}, "Absicherung (A)"),
+      h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", value: o.fuse,
+        onchange: e => { o.fuse = Number(e.target.value) || 0; save(); } })),
+    h("div", { class: "dev-phase" }, h("span", {}, "Phase"),
+      isSingle
+        ? h("div", { class: "phase-picker small" }, ["L1", "L2", "L3"].map(p => h("button", {
+            type: "button", class: `phase-btn ${p.toLowerCase()}` + (o.phase === p ? " active" : ""),
+            disabled: !avail.includes(p), onclick: () => { o.phase = p; save(true); } }, p)))
+        : phaseBadges(["L1", "L2", "L3"], false)),
+    h("button", { class: "icon-del", title: "Abgang löschen", "aria-label": "Abgang löschen", onclick: () => {
+      tpl.outlets.splice(i, 1); save(true);
+    } }, "×"),
+  );
+}
+
+function templateOutletAdder(tpl, single, save) {
+  let connector = "schuko";
+  const count = h("input", { type: "number", min: 1, max: 48, value: 1, inputmode: "numeric" });
+  const fuse = h("input", { type: "number", min: 0, max: 1000, value: 16, inputmode: "numeric" });
+  const select = h("select", { onchange: e => { connector = e.target.value; fuse.value = CONNECTORS[connector].fuse; } },
+    Object.entries(CONNECTORS).filter(([, c]) => !single || c.phases === 1)
+      .map(([k, c]) => h("option", { value: k, selected: k === connector }, c.label)));
+  return h("div", { class: "adder" },
+    h("div", { class: "adder-title" }, "Abgänge hinzufügen"),
+    h("p", { class: "muted small" }, "Für jeden Stecker-Typ einmal: Typ wählen, Anzahl eintragen, „Hinzufügen“. Einphasige Abgänge kommen reihum auf L1, L2, L3. Pass die Phase danach an die Beschriftung am Verteiler an."),
+    h("div", { class: "row-3" }, field("Typ", select), field("Anzahl", count), field("Absicherung (A)", fuse)),
+    h("button", { class: "btn primary", onclick: () => {
+      const n = Math.max(1, Math.min(48, parseInt(count.value, 10) || 1));
+      addTemplateOutlets(tpl, connector, n, Number(fuse.value) || CONNECTORS[connector].fuse);
+      save(true);
+      toast(`${n}x ${CONNECTORS[connector].label} hinzugefügt.`);
+    } }, "+ Hinzufügen"),
+  );
 }
 
 // ---------- Formular-Helfer ----------

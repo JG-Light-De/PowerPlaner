@@ -1,7 +1,7 @@
 // PowerPlaner – Speichern im Browser (localStorage).
 // Jedes Projekt liegt unter einem eigenen Schlüssel, damit ein kaputtes Projekt nicht alle anderen mitreißt.
 
-import { normalizeProject } from "./model.js?v=0.2.0";
+import { normalizeProject } from "./model.js?v=0.3.0";
 
 const PREFIX = "powerplaner.v1.";
 const INDEX_KEY = PREFIX + "projects";
@@ -88,4 +88,21 @@ export function saveTemplate(tpl) {
 
 export function deleteTemplate(id) {
   write(TEMPLATES_KEY, listTemplates().filter(t => t.id !== id));
+}
+
+// ---------- Gerätebibliothek ----------
+
+const LIBRARY_KEY = PREFIX + "library";
+
+export function loadLibrary() {
+  const lib = read(LIBRARY_KEY) || {};
+  return { schema: 1, devices: Array.isArray(lib.devices) ? lib.devices : [] };
+}
+
+export function saveLibrary(lib) {
+  return write(LIBRARY_KEY, lib);
+}
+
+export function getTemplate(id) {
+  return listTemplates().find(t => t.id === id) || null;
 }

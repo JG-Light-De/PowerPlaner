@@ -75,7 +75,7 @@ function defaultsFor(type) {
     case "feed":   return { connector: "cee63r", fuse: 63, phase: "L1", note: "" };
     case "distro": return { connector: "cee32r", fuse: 32, note: "" };
     case "outlet": return { connector: "schuko", fuse: 16, phase: "L1", characteristic: "", rcd: false, note: "" };
-    case "group":  return { phases: [...PHASES], note: "", circuits: [] };
+    case "group":  return { phases: [...PHASES], note: "", circuits: [], devices: [] };
     default:       return {};
   }
 }
@@ -319,8 +319,10 @@ export function nodeSummary(project, node) {
       return parts.filter(Boolean).join(" · ");
     }
     case "group": {
-      const n = childrenOf(project, node.id).length;
-      return n ? `${n} Einträge` : "";
+      const count = groupDeviceCount(node);
+      if (!count) return "noch keine Geräte";
+      const circ = (node.circuits || []).length;
+      return [`${count} Geräte`, formatWatts(groupWatts(node)), circ ? `${circ} Kreise` : ""].filter(Boolean).join(" · ");
     }
     default:
       return "";
@@ -368,4 +370,226 @@ export function templateSummary(tpl) {
   const c = CONNECTORS[tpl.connector];
   const input = c ? c.label + (Number(tpl.fuse) !== c.fuse ? ` (${tpl.fuse} A)` : "") : "";
   return [input, outs || "keine Abgänge"].filter(Boolean).join(" → ");
+}
+
+
+// ---------- Geräte und Stromkreise (in Gruppen) ----------
+// Ein Gerät steht in genau einer Gruppe, mit Stückzahl (z. B. 8x derselbe Scheinwerfer).
+// Hat die Gruppe Stromkreise, gehört jedes Gerät zu einem Kreis. Ein Kreis landet später immer komplett auf einer Phase.
+// Geräte ohne Kreis bilden zusammen einen Block („ganze Gruppe“ bzw. „ohne Stromkreis“).
+// Vorbereitet für später: typeId (Gerätebibliothek) und source (z. B. Capture-Import mit Original-ID).
+
+export function formatWatts(w) {
+  return Math.round(w).toLocaleString("de-DE") + " W";
+}
+
+export function formatAmps(a) {
+  return a.toLocaleString("de-DE", { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + " A";
+}
+
+// Strom auf einer Phase: Leistung × Gleichzeitigkeit ÷ (Spannung × cos φ)
+export function ampsFor(watts, settings = DEFAULT_SETTINGS) {
+  const s = { ...DEFAULT_SETTINGS, ...settings };
+  return (watts * s.simultaneity) / (s.voltage * s.cosPhi);
+}
+
+export const deviceWatts = d => (Number(d.watts) || 0) * (Number(d.qty) || 0);
+
+export function groupWatts(group) {
+  return (group.devices || []).reduce((sum, d) => sum + deviceWatts(d), 0);
+}
+
+export function groupDeviceCount(group) {
+  return (group.devices || []).reduce((sum, d) => sum + (Number(d.qty) || 0), 0);
+}
+
+// Die Blöcke einer Gruppe: jeder Stromkreis, plus ein Block für Geräte ohne Kreis (falls vorhanden).
+export function groupBlocks(group) {
+  const devices = group.devices || [];
+  const circuits = group.circuits || [];
+  const blocks = circuits.map(c => ({
+    id: c.id, name: c.name, circuit: c,
+    devices: devices.filter(d => d.circuitId === c.id),
+  }));
+  const loose = devices.filter(d => !d.circuitId || !circuits.some(c => c.id === d.circuitId));
+  if (!circuits.length || loose.length) {
+    blocks.push({ id: null, name: circuits.length ? "Ohne Stromkreis" : "Ganze Gruppe", circuit: null, devices: loose });
+  }
+  for (const b of blocks) b.watts = b.devices.reduce((s, d) => s + deviceWatts(d), 0);
+  return blocks;
+}
+
+function groupNode(project, groupId) {
+  const g = getNode(project, groupId);
+  if (!g || g.type !== "group") throw new Error("Keine Gruppe");
+  g.devices = g.devices || [];
+  g.circuits = g.circuits || [];
+  return g;
+}
+
+export function addDevice(project, groupId, props) {
+  const g = groupNode(project, groupId);
+  const d = {
+    id: uid("d"),
+    name: (props.name || "").trim() || "Gerät",
+    watts: Math.max(0, Number(props.watts) || 0),
+    qty: Math.max(1, Math.round(Number(props.qty) || 1)),
+    circuitId: props.circuitId || null,
+    typeId: props.typeId || null,
+    source: props.source || { kind: "manual" },
+    note: props.note || "",
+  };
+  g.devices.push(d);
+  touch(project);
+  return d;
+}
+
+export function updateDevice(project, groupId, deviceId, changes) {
+  const g = groupNode(project, groupId);
+  const d = g.devices.find(x => x.id === deviceId);
+  if (!d) return null;
+  if ("watts" in changes) changes.watts = Math.max(0, Number(changes.watts) || 0);
+  if ("qty" in changes) changes.qty = Math.max(1, Math.round(Number(changes.qty) || 1));
+  Object.assign(d, changes);
+  touch(project);
+  return d;
+}
+
+export function removeDevice(project, groupId, deviceId) {
+  const g = groupNode(project, groupId);
+  g.devices = g.devices.filter(x => x.id !== deviceId);
+  touch(project);
+}
+
+export function addCircuit(project, groupId, name) {
+  const g = groupNode(project, groupId);
+  const c = { id: uid("c"), name: name || `Kreis ${g.circuits.length + 1}`, phase: null };
+  g.circuits.push(c);
+  touch(project);
+  return c;
+}
+
+export function updateCircuit(project, groupId, circuitId, changes) {
+  const g = groupNode(project, groupId);
+  const c = g.circuits.find(x => x.id === circuitId);
+  if (c) Object.assign(c, changes);
+  touch(project);
+  return c;
+}
+
+// Kreis löschen: seine Geräte bleiben in der Gruppe, nur ohne Kreis.
+export function removeCircuit(project, groupId, circuitId) {
+  const g = groupNode(project, groupId);
+  g.circuits = g.circuits.filter(c => c.id !== circuitId);
+  for (const d of g.devices) if (d.circuitId === circuitId) d.circuitId = null;
+  touch(project);
+}
+
+// Gruppe in n Stromkreise teilen. Die Geräte bleiben in ihrer Reihenfolge
+// (z. B. 8x Spot → Kreis 1: 4x Spot, Kreis 2: 4x Spot), die Watt werden möglichst gleich verteilt.
+export function splitGroup(project, groupId, n) {
+  const g = groupNode(project, groupId);
+  n = Math.max(1, Math.min(12, Math.round(n)));
+  const units = [];
+  for (const d of g.devices) {
+    for (let i = 0; i < (Number(d.qty) || 0); i++) units.push(d);
+  }
+  const circuits = [];
+  for (let i = 0; i < n; i++) circuits.push({ id: uid("c"), name: `Kreis ${i + 1}`, phase: null });
+  const total = units.reduce((s, d) => s + (Number(d.watts) || 0), 0);
+  const assign = [];
+  let acc = 0;
+  units.forEach((d, i) => {
+    const w = Number(d.watts) || 0;
+    // Kreis nach der Mitte des Geräts in der laufenden Summe wählen; ohne Watt nach Stückzahl.
+    const pos = total > 0 ? (acc + w / 2) / total : (i + 0.5) / units.length;
+    assign.push(Math.min(n - 1, Math.floor(pos * n)));
+    acc += w;
+  });
+  // Gerätezeilen pro Kreis neu bilden
+  const rows = [];
+  units.forEach((d, i) => {
+    const cid = circuits[assign[i]].id;
+    const last = rows[rows.length - 1];
+    const same = last && (last.src === d || (last.src.name === d.name && last.src.watts === d.watts && last.src.typeId === d.typeId));
+    if (same && last.circuitId === cid) last.qty++;
+    else rows.push({ src: d, circuitId: cid, qty: 1 });
+  });
+  const seen = new Set();
+  g.devices = rows.map(r => {
+    const keepId = !seen.has(r.src.id);
+    seen.add(r.src.id);
+    return { ...r.src, id: keepId ? r.src.id : uid("d"), qty: r.qty, circuitId: r.circuitId };
+  });
+  g.circuits = circuits;
+  touch(project);
+}
+
+// Alle Stromkreise entfernen: die Gruppe ist wieder ein einziger Block.
+export function mergeGroup(project, groupId) {
+  const g = groupNode(project, groupId);
+  g.circuits = [];
+  for (const d of g.devices) d.circuitId = null;
+  touch(project);
+}
+
+// Bekannte Geräte (Name → Watt) aus einem Projekt, für Vorschläge beim Eintippen.
+export function knownDevices(projects) {
+  const map = new Map();
+  for (const p of projects) {
+    for (const n of p.nodes || []) {
+      for (const d of n.devices || []) {
+        if (d.name && !map.has(d.name)) map.set(d.name, d.watts);
+      }
+    }
+  }
+  return [...map].map(([name, watts]) => ({ name, watts })).sort((a, b) => a.name.localeCompare(b.name, "de"));
+}
+
+// ---------- Gerätebibliothek ----------
+// Ein Bibliotheks-Gerät ist ein Gerätetyp (z. B. „Robe Spiider“) mit seiner maximalen Leistung.
+// Geräte in Gruppen verweisen über typeId darauf. Später ordnet der Capture-Import Gerätetypen hierüber zu.
+
+export function libraryDisplayName(t) {
+  return [t.manufacturer, t.name].filter(Boolean).join(" ").trim() || "Gerät";
+}
+
+export function createLibraryDevice(props = {}) {
+  return {
+    id: uid("lib"),
+    manufacturer: (props.manufacturer || "").trim(),
+    name: (props.name || "").trim() || "Neues Gerät",
+    watts: Math.max(0, Number(props.watts) || 0),
+    note: props.note || "",
+    aliases: props.aliases || [],   // weitere Namen, z. B. wie das Gerät in Capture heißt
+    createdAt: new Date().toISOString(),
+  };
+}
+
+export function sortLibrary(devices) {
+  return [...devices].sort((a, b) => libraryDisplayName(a).localeCompare(libraryDisplayName(b), "de"));
+}
+
+// ---------- Verteiler-Vorlagen direkt bearbeiten ----------
+
+export function createTemplate(name = "Neuer Verteiler") {
+  return { id: uid("t"), name, connector: "cee32r", fuse: 32, note: "", outlets: [], updatedAt: new Date().toISOString() };
+}
+
+export function templatePhases(tpl) {
+  return connectorPhaseCount(tpl) === 1 ? ["L1"] : [...PHASES];
+}
+
+export function addTemplateOutlets(tpl, connector, count, fuse) {
+  const avail = templatePhases(tpl);
+  const single = tpl.outlets.filter(o => (CONNECTORS[o.connector] || {}).phases === 1).length;
+  const short = CONNECTORS[connector].short;
+  for (let i = 0; i < count; i++) {
+    const same = tpl.outlets.filter(o => o.connector === connector).length;
+    const o = { name: `${short} ${same + 1}`, connector, fuse: fuse ?? CONNECTORS[connector].fuse,
+                phase: "L1", characteristic: "", rcd: false, note: "" };
+    if (CONNECTORS[connector].phases === 1) o.phase = avail[(single + i) % avail.length];
+    tpl.outlets.push(o);
+  }
+  tpl.updatedAt = new Date().toISOString();
 }
