@@ -14,14 +14,14 @@ import {
   addDevice, updateDevice, removeDevice, addCircuit, updateCircuit, removeCircuit, splitGroup, mergeGroup,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.3.0";
+} from "./model.js?v=0.3.1";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
-} from "./storage.js?v=0.3.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.3.0";
+} from "./storage.js?v=0.3.1";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.3.1";
 
-const APP_VERSION = "0.3.0";
+const APP_VERSION = "0.3.1";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -285,7 +285,7 @@ function treeItem(node, selected) {
       href: projectHash(project.id, node.id),
       dataset: { id: node.id },
     },
-      h("span", { class: "tree-type" }, typeIcon(node.type)),
+      h("span", { class: "tree-type" }, typeIcon(node.type, node)),
       h("span", { class: "tree-name" }, node.name),
       err && h("span", { class: "issue-dot", title: "Problem" }, "!"),
       phaseBadges(suppliedPhases(project, node)),
@@ -294,8 +294,24 @@ function treeItem(node, selected) {
   );
 }
 
-function typeIcon(type) {
+function typeIcon(type, node) {
+  if (node && node.single) return "•";
   return { feed: "E", distro: "V", outlet: "A", group: "G" }[type] || "?";
+}
+
+function nodeLabel(node) {
+  return node.single ? "Gerät" : NODE_TYPES[node.type].label;
+}
+
+function convertToGroupButton(node) {
+  return h("section", { class: "children" },
+    h("p", { class: "muted small" }, "Sollen an dieser Stelle doch mehrere Geräte hängen? Dann mach eine Gruppe daraus."),
+    h("button", { class: "btn small", onclick: () => {
+      updateNode(project, node.id, { single: false });
+      scheduleSave(); render();
+      toast("Ist jetzt eine Gruppe. Weitere Geräte kannst du unten eintragen.");
+    } }, "In Gruppe umwandeln"),
+  );
 }
 
 function refreshTree() {
@@ -362,7 +378,7 @@ function renderProjectDetail() {
 // ---------- Element-Detail ----------
 
 function renderNodeDetail(node) {
-  const type = NODE_TYPES[node.type];
+  const type = { ...NODE_TYPES[node.type], label: nodeLabel(node) };
   const issues = structureIssues(project, node);
   const supplied = suppliedPhases(project, node);
 
@@ -374,7 +390,7 @@ function renderNodeDetail(node) {
     issues.length > 0 && h("ul", { class: "issues" },
       issues.map(i => h("li", { class: `notice ${i.level}` }, i.text))),
     h("div", { class: "form" }, nodeFields(node)),
-    node.type === "group" ? renderDevices(node) : renderChildren(node),
+    node.type === "group" ? (node.single ? convertToGroupButton(node) : renderDevices(node)) : renderChildren(node),
     h("div", { class: "danger-zone" },
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, -1); scheduleSave(); render(); } }, "↑ Nach oben"),
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, 1); scheduleSave(); render(); } }, "↓ Nach unten"),
@@ -462,8 +478,8 @@ function nodeFields(node) {
     case "group": {
       const avail = parentPhases(project, node);
       return [
-        nameField,
-        field("Phasen an dieser Gruppe",
+        node.single ? renderSingleDevice(node) : nameField,
+        field(node.single ? "Mögliche Phasen" : "Phasen an dieser Gruppe",
           h("div", { class: "phase-picker" },
             PHASES.map(p => {
               const on = (node.phases || []).includes(p);
@@ -503,6 +519,7 @@ function renderChildren(node) {
       : [
           h("div", { class: "add-row" },
             allowed.includes("distro") && h("button", { class: "btn", onclick: () => addAndOpen("distro", node.id) }, "+ Leere Unterverteilung"),
+            allowed.includes("group") && h("button", { class: "btn", onclick: () => addSingleAndOpen(node.id) }, "+ Gerät"),
             allowed.includes("group") && h("button", { class: "btn", onclick: () => addAndOpen("group", node.id) }, "+ Gruppe"),
           ),
           allowed.includes("distro") && templatePicker(node),
@@ -534,18 +551,65 @@ function templatePicker(parent) {
 
 // ---------- Geräte einer Gruppe ----------
 
+// Vorschlagsliste beim Eintippen: erst Bibliothek, dann Geräte aus Projekten.
+function knownDatalist() {
+  const lib = sortLibrary(loadLibrary().devices);
+  const libNames = new Set(lib.map(libraryDisplayName));
+  const known = knownDevices([project, ...listProjects().filter(p => p.id !== project.id).map(p => loadProject(p.id)).filter(Boolean)])
+    .filter(k => !libNames.has(k.name));
+  return h("datalist", { id: "known-devices" },
+    lib.map(t => h("option", { value: libraryDisplayName(t), dataset: { lib: t.id, watts: t.watts } }, `${t.watts} W · Bibliothek`)),
+    known.map(k => h("option", { value: k.name, dataset: { watts: k.watts } }, `${k.watts} W`)));
+}
+
+function findKnownOption(name) {
+  return [...document.querySelectorAll("#known-devices option")].find(o => o.value === String(name).trim()) || null;
+}
+
+// ---------- Einzelgerät (direkt am Abgang, z. B. Nebelmaschine) ----------
+// Intern eine Gruppe mit genau einem Geräteeintrag (single: true). So gilt dieselbe Rechnung wie für Gruppen.
+
+function renderSingleDevice(node) {
+  const d = (node.devices || [])[0];
+  if (!d) return null;
+  const s = project.settings;
+  const total = deviceWatts(d);
+  const upd = (changes, rerender) => {
+    updateDevice(project, node.id, d.id, changes);
+    if ("name" in changes) { node.name = changes.name; refreshTree(); const cur = document.querySelector("#breadcrumb .current"); if (cur) cur.textContent = changes.name; }
+    scheduleSave();
+    if (rerender) render();
+  };
+  const name = h("input", { type: "text", class: "big", value: d.name, list: "known-devices", "aria-label": "Gerät",
+    oninput: e => {
+      const opt = findKnownOption(e.target.value);
+      const changes = { name: e.target.value };
+      if (opt) { changes.watts = Number(opt.dataset.watts); changes.typeId = opt.dataset.lib || null; }
+      upd(changes, !!opt);
+      if (opt) {
+        // Nach dem Neuzeichnen weiter im Namensfeld tippen können.
+        const el = document.querySelector('input[list="known-devices"].big');
+        if (el) { el.focus(); el.setSelectionRange(el.value.length, el.value.length); }
+      }
+    } });
+  return [
+    knownDatalist(),
+    field("Gerät", name, h("span", { class: "muted small" }, "Tippen, um aus der Bibliothek zu wählen. Die Watt kommen dann automatisch mit.")),
+    h("div", { class: "row-3" },
+      numberField("Watt je Stück", d.watts, v => upd({ watts: v }, true), { min: 0, step: 1 }),
+      numberField("Stück", d.qty, v => upd({ qty: v }, true), { min: 1, step: 1 }),
+      field("Gesamt", h("div", { class: "total-box" }, `${formatWatts(total)} · ${formatAmps(ampsFor(total, s))}`)),
+    ),
+    !d.typeId && h("button", { class: "btn small", onclick: () => addToLibrary(node, d) }, "★ In die Bibliothek übernehmen"),
+  ];
+}
+
 function renderDevices(group) {
   const blocks = groupBlocks(group);
   const circuits = group.circuits || [];
   const total = groupWatts(group);
   const s = project.settings;
-  const lib = sortLibrary(loadLibrary().devices);
-  const libNames = new Set(lib.map(libraryDisplayName));
-  const known = knownDevices([project, ...listProjects().filter(p => p.id !== project.id).map(p => loadProject(p.id)).filter(Boolean)])
-    .filter(k => !libNames.has(k.name));
-  const datalist = h("datalist", { id: "known-devices" },
-    lib.map(t => h("option", { value: libraryDisplayName(t), dataset: { lib: t.id, watts: t.watts } }, `${t.watts} W · Bibliothek`)),
-    known.map(k => h("option", { value: k.name, dataset: { watts: k.watts } }, `${k.watts} W`)));
+  const datalist = knownDatalist();
   const changed = () => { scheduleSave(); render(); };
 
   const splitBtn = n => h("button", { class: "btn small", onclick: () => {
@@ -644,7 +708,7 @@ function addToLibrary(group, d) {
 function deviceAdder(group, circuitId) {
   const name = h("input", { type: "text", placeholder: "Gerät, z. B. Spot 300", list: "known-devices", "aria-label": "Neues Gerät",
     oninput: e => {
-      const opt = findKnown(e.target.value);
+      const opt = findKnownOption(e.target.value);
       if (opt) watts.value = opt.dataset.watts;
     } });
   const qty = h("input", { type: "number", min: 1, step: 1, inputmode: "numeric", value: 1, "aria-label": "Stück" });
@@ -652,7 +716,7 @@ function deviceAdder(group, circuitId) {
   const add = () => {
     if (!name.value.trim()) { name.focus(); return; }
     if (!watts.value) { watts.focus(); toast("Bitte die Leistung in Watt eintragen."); return; }
-    const opt = findKnown(name.value);
+    const opt = findKnownOption(name.value);
     const typeId = opt && opt.dataset.lib ? opt.dataset.lib : null;
     addDevice(project, group.id, { name: name.value, watts: watts.value, qty: qty.value, circuitId, typeId });
     scheduleSave();
@@ -666,16 +730,13 @@ function deviceAdder(group, circuitId) {
     h("label", { class: "dev-num" }, h("span", {}, "Watt je Stück"), watts),
     h("button", { class: "btn primary small", onclick: add }, "+ Gerät"),
   );
-  function findKnown(n) {
-    return [...document.querySelectorAll("#known-devices option")].find(o => o.value === n.trim()) || null;
-  }
 }
 
 function emptyText(type) {
   switch (type) {
-    case "feed": return "Hier hängt noch nichts. Leg eine Unterverteilung an oder häng eine Gruppe direkt an die Einspeisung.";
+    case "feed": return "Hier hängt noch nichts. Leg eine Unterverteilung an, oder steck ein einzelnes Gerät oder eine Gruppe direkt an die Einspeisung.";
     case "distro": return "Noch keine Abgänge. Füg unten die Abgänge des Verteilers hinzu.";
-    case "outlet": return "Hier hängt noch nichts. Häng eine Gruppe (z. B. eine Traverse) oder eine weitere Unterverteilung an.";
+    case "outlet": return "Hier hängt noch nichts. Steck ein einzelnes Gerät (z. B. Nebelmaschine), eine Gruppe (z. B. eine Traverse) oder eine weitere Unterverteilung an.";
     default: return "";
   }
 }
@@ -720,11 +781,11 @@ function childRow(child) {
   const summary = nodeSummary(project, child);
   return h("li", {},
     h("a", { class: `child-row type-${child.type}`, href: projectHash(project.id, child.id) },
-      h("span", { class: `type-chip type-${child.type}` }, typeIcon(child.type)),
+      h("span", { class: `type-chip type-${child.type}` }, typeIcon(child.type, child)),
       h("span", { class: "child-main" },
         h("span", { class: "child-name" }, child.name, err && h("span", { class: "issue-dot" }, "!")),
         h("span", { class: "muted small" },
-          [summary, count ? `${count} darunter` : ""].filter(Boolean).join(" · ") || NODE_TYPES[child.type].label),
+          [summary, count ? `${count} darunter` : ""].filter(Boolean).join(" · ") || nodeLabel(child)),
       ),
       phaseBadges(suppliedPhases(project, child)),
       h("span", { class: "chevron" }, "›"),
@@ -737,6 +798,15 @@ function addAndOpen(type, parentId) {
   scheduleSave();
   flushSave();
   go(projectHash(project.id, node.id));
+}
+
+function addSingleAndOpen(parentId) {
+  const node = addNode(project, "group", parentId, { single: true, name: "Gerät" });
+  addDevice(project, node.id, { name: "Gerät", watts: 0, qty: 1 });
+  flushSave();
+  go(projectHash(project.id, node.id));
+  const input = document.querySelector('input[list="known-devices"].big');
+  if (input) { input.focus(); input.select(); }
 }
 
 function deleteNode(node) {

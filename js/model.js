@@ -320,6 +320,7 @@ export function nodeSummary(project, node) {
     }
     case "group": {
       const count = groupDeviceCount(node);
+      if (node.single) return `${count}x · ${formatWatts(groupWatts(node))}`;
       if (!count) return "noch keine Geräte";
       const circ = (node.circuits || []).length;
       return [`${count} Geräte`, formatWatts(groupWatts(node)), circ ? `${circ} Kreise` : ""].filter(Boolean).join(" · ");
