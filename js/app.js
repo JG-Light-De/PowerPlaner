@@ -9,11 +9,11 @@ import {
   createProject, duplicateProject, getNode, childrenOf, ancestors, descendants,
   suppliedPhases, parentPhases, connectorPhaseCount, structureIssues, hasIssuesBelow,
   addNode, addOutlets, updateNode, removeNode, moveNode, nodeSummary, touch,
-} from "./model.js";
-import { listProjects, loadProject, saveProject, deleteProject, storageAvailable } from "./storage.js";
-import { h, clear, phaseBadges, formatDate } from "./dom.js";
+} from "./model.js?v=0.1.1";
+import { listProjects, loadProject, saveProject, deleteProject, storageAvailable } from "./storage.js?v=0.1.1";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.1.1";
 
-const APP_VERSION = "0.1.0";
+const APP_VERSION = "0.1.1";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
