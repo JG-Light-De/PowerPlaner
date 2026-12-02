@@ -594,3 +594,103 @@ export function addTemplateOutlets(tpl, connector, count, fuse) {
   }
   tpl.updatedAt = new Date().toISOString();
 }
+
+// ---------- Lastberechnung (Schritt 3) ----------
+// Jeder Block (Stromkreis, ganze Gruppe, Einzelgerät) liegt auf genau einer Phase.
+// Liegt an der Gruppe nur eine Phase an, ist die Phase automatisch klar.
+// Es gibt keine Phasendrehung: L1 unten ist L1 oben. Die Lasten werden nach oben aufsummiert.
+
+export function effectiveBlockPhase(project, group, block) {
+  const avail = suppliedPhases(project, group);
+  if (avail.length === 1) return avail[0];
+  const stored = block.circuit ? block.circuit.phase : group.phase;
+  return avail.includes(stored) ? stored : null;
+}
+
+export function setBlockPhase(project, groupId, circuitId, phase) {
+  const g = getNode(project, groupId);
+  if (!g) return;
+  if (circuitId) {
+    const c = (g.circuits || []).find(x => x.id === circuitId);
+    if (c) c.phase = phase;
+  } else {
+    g.phase = phase;
+  }
+  touch(project);
+}
+
+const emptyPhases = () => ({ L1: 0, L2: 0, L3: 0 });
+
+export function computeLoads(project) {
+  const s = { ...DEFAULT_SETTINGS, ...project.settings };
+  const result = new Map();
+
+  function visit(node) {
+    const r = { watts: emptyPhases(), unassigned: 0, unassignedBlocks: 0, childWorst: "ok" };
+    if (node.type === "group") {
+      for (const b of groupBlocks(node)) {
+        if (!b.watts) continue;
+        const ph = effectiveBlockPhase(project, node, b);
+        if (ph) r.watts[ph] += b.watts;
+        else { r.unassigned += b.watts; r.unassignedBlocks++; }
+      }
+    }
+    for (const c of childrenOf(project, node.id)) {
+      const cr = visit(c);
+      for (const p of PHASES) r.watts[p] += cr.watts[p];
+      r.unassigned += cr.unassigned;
+      r.unassignedBlocks += cr.unassignedBlocks;
+      r.childWorst = worse(r.childWorst, cr.worst);
+    }
+    r.amps = emptyPhases();
+    for (const p of PHASES) r.amps[p] = ampsFor(r.watts[p], s);
+    r.totalWatts = PHASES.reduce((sum, p) => sum + r.watts[p], 0);
+    r.phases = suppliedPhases(project, node);
+    r.fuse = node.type === "group" ? 0 : Number(node.fuse) || 0;
+    r.issues = loadIssues(node, r, s);
+    r.level = r.issues.some(i => i.level === "error") ? "error" : r.issues.some(i => i.level === "warn") ? "warn" : "ok";
+    r.worst = worse(r.level, r.childWorst);
+    r.maxUse = r.fuse ? Math.max(...r.phases.map(p => r.amps[p] / r.fuse), 0) : 0;
+    result.set(node.id, r);
+    return r;
+  }
+
+  for (const f of childrenOf(project, null)) visit(f);
+  return result;
+}
+
+const LEVELS = ["ok", "warn", "error"];
+const worse = (a, b) => LEVELS[Math.max(LEVELS.indexOf(a), LEVELS.indexOf(b))];
+
+const pct = x => Math.round(x * 100) + " %";
+
+function loadIssues(node, r, s) {
+  const issues = [];
+  if (r.fuse > 0) {
+    for (const p of r.phases) {
+      const use = r.amps[p] / r.fuse;
+      if (use > 1) {
+        issues.push({ level: "error", text: `${p} überlastet: ${formatAmps(r.amps[p])} bei ${r.fuse} A Absicherung (${pct(use)}).` });
+      } else if (use > s.reserve) {
+        issues.push({ level: "warn", text: `${p} bei ${pct(use)}, über der Reserve von ${pct(s.reserve)} (${formatAmps(r.amps[p])} von ${r.fuse} A).` });
+      }
+    }
+    if (r.phases.length === 3) {
+      const vals = PHASES.map(p => r.amps[p]);
+      const diff = Math.max(...vals) - Math.min(...vals);
+      const limit = s.imbalance * r.fuse;
+      if (diff > limit && r.totalWatts > 0) {
+        issues.push({ level: "warn", text: `Schieflast: ${PHASES.map(p => `${p} ${formatAmps(r.amps[p])}`).join(", ")}. Unterschied ${formatAmps(diff)}, erlaubt bis ${formatAmps(limit)}.` });
+      }
+    }
+  }
+  for (const p of PHASES) {
+    if (!r.phases.includes(p) && r.watts[p] > 0) {
+      issues.push({ level: "error", text: `${formatWatts(r.watts[p])} liegen auf ${p}, obwohl ${p} hier nicht anliegt.` });
+    }
+  }
+  if (r.unassigned > 0) {
+    issues.push({ level: "warn", code: "unassigned", text: `${formatWatts(r.unassigned)} sind noch keiner Phase zugeordnet (${r.unassignedBlocks} ${r.unassignedBlocks === 1 ? "Block" : "Blöcke"}).` });
+  }
+  return issues;
+}

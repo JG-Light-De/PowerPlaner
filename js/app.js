@@ -12,21 +12,23 @@ import {
   templateFromDistro, addDistroFromTemplate, templateSummary,
   groupBlocks, groupWatts, groupDeviceCount, deviceWatts, ampsFor, formatWatts, formatAmps,
   addDevice, updateDevice, removeDevice, addCircuit, updateCircuit, removeCircuit, splitGroup, mergeGroup,
+  computeLoads, effectiveBlockPhase, setBlockPhase,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.3.1";
+} from "./model.js?v=0.4.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
-} from "./storage.js?v=0.3.1";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.3.1";
+} from "./storage.js?v=0.4.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.4.0";
 
-const APP_VERSION = "0.3.1";
+const APP_VERSION = "0.4.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
 let saveTimer = null;
-let treeOpen = false;    // Handy: Baum-Übersicht eingeblendet
+let treeOpen = false;
+let loads = new Map();   // berechnete Lasten pro Element (wird bei jedem Neuzeichnen aktualisiert)    // Handy: Baum-Übersicht eingeblendet
 
 // ---------- Speichern ----------
 
@@ -213,6 +215,7 @@ function removeProject(p) {
 
 function renderProject(node) {
   clear(root);
+  loads = computeLoads(project);
   const workspace = h("div", { class: "workspace" + (treeOpen ? " tree-open" : "") },
     h("aside", {
       class: "tree-pane", "aria-label": "Stromnetz",
@@ -288,6 +291,7 @@ function treeItem(node, selected) {
       h("span", { class: "tree-type" }, typeIcon(node.type, node)),
       h("span", { class: "tree-name" }, node.name),
       err && h("span", { class: "issue-dot", title: "Problem" }, "!"),
+      statusDot(node),
       phaseBadges(suppliedPhases(project, node)),
     ),
     kids.length ? h("ul", {}, kids.map(k => treeItem(k, selected))) : null,
@@ -317,6 +321,7 @@ function convertToGroupButton(node) {
 function refreshTree() {
   const tree = document.getElementById("tree");
   if (!tree) return;
+  loads = computeLoads(project);
   const route = parseRoute();
   const node = route.nodeId ? getNode(project, route.nodeId) : null;
   tree.replaceWith(renderTree(node));
@@ -331,6 +336,7 @@ function renderProjectDetail() {
     h("div", { class: "detail-head" },
       h("span", { class: "type-label" }, "Projekt"),
     ),
+    projectOverview(),
     h("div", { class: "form" },
       textField("Name", project.name, v => {
         project.name = v; scheduleSave();
@@ -359,7 +365,7 @@ function renderProjectDetail() {
 
     h("details", { class: "settings" },
       h("summary", {}, "Rechen-Einstellungen"),
-      h("p", { class: "muted small" }, "Werden ab Schritt 3 für die Lastberechnung genutzt."),
+      h("p", { class: "muted small" }, "Gelten für die Lastberechnung in diesem Projekt."),
       h("div", { class: "row-2" },
         numberField("Spannung pro Phase (V)", s.voltage, v => { s.voltage = v; scheduleSave(); }, { min: 100, max: 400, step: 1 }),
         numberField("Leistungsfaktor cos φ", s.cosPhi, v => { s.cosPhi = v; scheduleSave(); }, { min: 0.5, max: 1, step: 0.01 }),
@@ -387,8 +393,9 @@ function renderNodeDetail(node) {
       h("span", { class: `type-label type-${node.type}` }, type.label),
       h("span", { class: "head-phases" }, node.type === "group" ? "Nutzbar:" : "Liefert:", phaseBadges(supplied, false)),
     ),
-    issues.length > 0 && h("ul", { class: "issues" },
-      issues.map(i => h("li", { class: `notice ${i.level}` }, i.text))),
+    loadPanel(node),
+    (issues.length > 0 || loadIssuesOf(node).length > 0) && h("ul", { class: "issues" },
+      [...issues, ...loadIssuesOf(node)].map(i => h("li", { class: `notice ${i.level}` }, i.text))),
     h("div", { class: "form" }, nodeFields(node)),
     node.type === "group" ? (node.single ? convertToGroupButton(node) : renderDevices(node)) : renderChildren(node),
     h("div", { class: "danger-zone" },
@@ -566,6 +573,120 @@ function findKnownOption(name) {
   return [...document.querySelectorAll("#known-devices option")].find(o => o.value === String(name).trim()) || null;
 }
 
+// ---------- Lastanzeige ----------
+
+function loadIssuesOf(node) {
+  const r = loads.get(node.id);
+  return r ? r.issues : [];
+}
+
+function statusDot(node) {
+  const r = loads.get(node.id);
+  if (!r || !r.totalWatts && r.worst === "ok") return null;
+  const label = { ok: "in Ordnung", warn: "Warnung", error: "Problem" }[r.worst];
+  return h("span", { class: `status-dot ${r.worst}`, title: label, "aria-label": label });
+}
+
+function usePill(node) {
+  const r = loads.get(node.id);
+  if (!r || (!r.totalWatts && r.worst === "ok")) return null;
+  const text = r.fuse ? Math.round(r.maxUse * 100) + " %" : formatWatts(r.totalWatts);
+  return h("span", { class: `use-pill ${r.worst}` }, text);
+}
+
+// Balken pro Phase. Mit Absicherung: Länge = Auslastung, Strich bei der Reserve. Ohne (Gruppe): relativ zur stärksten Phase.
+function loadBars(node, r, compact = false) {
+  const s = project.settings;
+  const shown = PHASES.filter(p => r.phases.includes(p) || r.watts[p] > 0);
+  const maxA = Math.max(...shown.map(p => r.amps[p]), 0.0001);
+  return h("div", { class: "load-bars" + (compact ? " compact" : "") },
+    shown.map(p => {
+      const use = r.fuse ? r.amps[p] / r.fuse : r.amps[p] / maxA;
+      const level = !r.fuse ? "ok" : use > 1 ? "error" : use > s.reserve ? "warn" : "ok";
+      return h("div", { class: `load-row ${level}` },
+        h("span", { class: `phase-badge small ${p.toLowerCase()}` }, p),
+        h("div", { class: "bar" },
+          h("div", { class: `fill ${p.toLowerCase()}`, style: `width:${Math.min(100, use * (r.fuse ? 100 / 1.2 : 100))}%` }),
+          r.fuse > 0 ? h("div", { class: "marker reserve", style: `left:${(s.reserve * 100) / 1.2}%`, title: "Reserve" }) : null,
+          r.fuse > 0 ? h("div", { class: "marker limit", style: `left:${100 / 1.2}%`, title: "Absicherung" }) : null,
+        ),
+        h("span", { class: "load-text" },
+          h("strong", {}, formatAmps(r.amps[p])),
+          compact ? null : h("span", { class: "muted" }, ` · ${formatWatts(r.watts[p])}`),
+          r.fuse ? h("span", { class: `pct ${level}` }, ` ${Math.round(use * 100)} %`) : null),
+      );
+    }),
+  );
+}
+
+function loadPanel(node) {
+  const r = loads.get(node.id);
+  if (!r) return null;
+  const s = project.settings;
+  return h("section", { class: "load-panel" },
+    h("div", { class: "load-head" },
+      h("strong", {}, "Last"),
+      h("span", { class: "muted small" },
+        r.fuse ? `Absicherung ${r.fuse} A · Reserve ${Math.round(s.reserve * 100)} %` : "ohne eigene Absicherung"),
+      h("span", { class: "load-total" }, formatWatts(r.totalWatts)),
+    ),
+    r.totalWatts || r.unassigned ? loadBars(node, r) : h("p", { class: "muted small" }, "Noch keine Last angeschlossen."),
+  );
+}
+
+function projectOverview() {
+  const feeds = childrenOf(project, null);
+  if (!feeds.length) return null;
+  // Alle Hinweise im Projekt. „Ohne Phase“ nur bei der Gruppe selbst, nicht noch einmal bei jedem Verteiler darüber.
+  const all = [];
+  for (const n of project.nodes) {
+    for (const i of structureIssues(project, n)) all.push({ node: n, ...i });
+    for (const i of loadIssuesOf(n)) {
+      if (i.code === "unassigned" && n.type !== "group") continue;
+      all.push({ node: n, ...i });
+    }
+  }
+  all.sort((a, b) => (a.level === "error" ? 0 : 1) - (b.level === "error" ? 0 : 1));
+  const distros = project.nodes.filter(n => n.type === "distro");
+  return h("section", { class: "overview" },
+    h("h2", {}, "Übersicht"),
+    all.length
+      ? h("ul", { class: "issues" }, all.map(i => h("li", { class: `notice ${i.level}` },
+          h("a", { href: projectHash(project.id, i.node.id), class: "issue-link" }, i.node.name), ": ", i.text)))
+      : h("div", { class: "notice ok" }, "Keine Warnungen. Alle Absicherungen und Phasen sind im grünen Bereich."),
+    h("div", { class: "overview-cards" },
+      [...feeds, ...distros].map(n => {
+        const r = loads.get(n.id);
+        return h("a", { class: `overview-card ${r ? r.worst : ""}`, href: projectHash(project.id, n.id) },
+          h("div", { class: "overview-title" },
+            h("span", { class: `type-chip type-${n.type}` }, typeIcon(n.type, n)),
+            h("strong", {}, n.name),
+            h("span", { class: "muted small" }, `${n.fuse} A · ${formatWatts(r ? r.totalWatts : 0)}`)),
+          r && loadBars(n, r, true));
+      })),
+  );
+}
+
+function blockPhasePicker(group, block) {
+  if (!block.watts && !block.devices.length) return null;
+  const avail = suppliedPhases(project, group);
+  const current = effectiveBlockPhase(project, group, block);
+  if (avail.length <= 1) {
+    return avail.length ? h("span", { class: "phase-badges", title: "Phase" }, h("span", { class: `phase-badge small ${avail[0].toLowerCase()}` }, avail[0])) : null;
+  }
+  return h("div", { class: "mini-phase-picker", role: "group", "aria-label": "Phase" },
+    avail.map(p => h("button", {
+      type: "button",
+      class: `mini-phase ${p.toLowerCase()}` + (current === p ? " active" : ""),
+      "aria-pressed": current === p ? "true" : "false",
+      title: current === p ? `Liegt auf ${p}` : `Auf ${p} legen`,
+      onclick: () => {
+        setBlockPhase(project, group.id, block.circuit ? block.circuit.id : null, current === p ? null : p);
+        scheduleSave(); render();
+      },
+    }, p)));
+}
+
 // ---------- Einzelgerät (direkt am Abgang, z. B. Nebelmaschine) ----------
 // Intern eine Gruppe mit genau einem Geräteeintrag (single: true). So gilt dieselbe Rechnung wie für Gruppen.
 
@@ -600,6 +721,9 @@ function renderSingleDevice(node) {
       numberField("Stück", d.qty, v => upd({ qty: v }, true), { min: 1, step: 1 }),
       field("Gesamt", h("div", { class: "total-box" }, `${formatWatts(total)} · ${formatAmps(ampsFor(total, s))}`)),
     ),
+    field("Liegt auf Phase", h("div", { class: "single-phase" },
+      blockPhasePicker(node, groupBlocks(node)[0]) || h("span", { class: "muted" }, "–"),
+      h("span", { class: "muted small" }, suppliedPhases(project, node).length > 1 ? "Antippen, um die Phase festzulegen." : "Ergibt sich aus dem Abgang."))),
     !d.typeId && h("button", { class: "btn small", onclick: () => addToLibrary(node, d) }, "★ In die Bibliothek übernehmen"),
   ];
 }
@@ -650,6 +774,7 @@ function renderBlock(group, block, circuits) {
             oninput: e => { updateCircuit(project, group.id, c.id, { name: e.target.value }); scheduleSave(); } })
         : h("strong", { class: "block-name" }, block.name),
       h("span", { class: "block-sum" }, `${formatWatts(block.watts)} · ${formatAmps(ampsFor(block.watts, s))}`),
+      blockPhasePicker(group, block),
       c && h("button", { class: "icon-del", title: "Stromkreis löschen", "aria-label": "Stromkreis löschen", onclick: () => {
         if (confirm(`„${c.name}“ löschen? Die Geräte darin bleiben in der Gruppe, nur ohne Kreis.`)) {
           removeCircuit(project, group.id, c.id); changed();
@@ -787,6 +912,7 @@ function childRow(child) {
         h("span", { class: "muted small" },
           [summary, count ? `${count} darunter` : ""].filter(Boolean).join(" · ") || nodeLabel(child)),
       ),
+      usePill(child),
       phaseBadges(suppliedPhases(project, child)),
       h("span", { class: "chevron" }, "›"),
     ),
