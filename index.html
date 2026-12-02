@@ -2,31 +2,15 @@
 <html lang="de">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="theme-color" content="#1b1f24">
   <title>PowerPlaner</title>
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
-  <header class="topbar">
-    <h1>PowerPlaner</h1>
-    <span class="version" id="version"></span>
-  </header>
-
-  <main class="start">
-    <section class="card">
-      <h2>Stromphasenplaner für Veranstaltungen</h2>
-      <p>Hier entsteht der Planer, der Verbraucher sauber auf L1, L2 und L3 verteilt und jede Absicherung prüft.</p>
-      <div class="phases" aria-label="Phasenfarben">
-        <span class="phase l1">L1</span>
-        <span class="phase l2">L2</span>
-        <span class="phase l3">L3</span>
-      </div>
-      <p class="hint">Schritt 0: Die Seite ist online. Als Nächstes kommen Projekte und der Stromnetz-Baum.</p>
-      <p class="hint" id="device"></p>
-    </section>
-  </main>
-
-  <script src="js/app.js"></script>
+  <div id="app">
+    <noscript>Der PowerPlaner braucht JavaScript. Bitte im Browser aktivieren.</noscript>
+  </div>
+  <script type="module" src="js/app.js"></script>
 </body>
 </html>
