@@ -16,18 +16,18 @@ import {
   autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.8.0";
+} from "./model.js?v=0.9.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.8.0";
+} from "./storage.js?v=0.9.0";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.8.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.8.0";
+} from "./transfer.js?v=0.9.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.9.0";
 
-const APP_VERSION = "0.8.0";
+const APP_VERSION = "0.9.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -190,10 +190,66 @@ function renderList() {
         : h("ul", { class: "project-list" }, projects.map(projectCard)),
       renderLibraryCard(),
       renderBackupSection(projects),
+      installHint(),
       h("p", { class: "muted small footer-note" },
         "Alle Daten bleiben in diesem Browser auf diesem Gerät. Zum Wechseln zwischen Handy und Laptop: Datei speichern, rüberschicken (z. B. AirDrop, Mail, Cloud) und dort mit „Datei öffnen“ laden."),
     ),
   );
+}
+
+// ---------- Offline und „App installieren“ ----------
+
+let installPrompt = null;
+window.addEventListener("beforeinstallprompt", e => {
+  e.preventDefault();
+  installPrompt = e;
+  if (parseRoute().view === "list") render();
+});
+window.addEventListener("appinstalled", () => { installPrompt = null; });
+
+const isStandalone = () => window.matchMedia?.("(display-mode: standalone)").matches || navigator.standalone === true;
+const isIOS = () => /iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+const HINT_KEY = "powerplaner.v1.installHintHidden";
+
+function installHint() {
+  if (!("serviceWorker" in navigator)) return null;
+  if (isStandalone()) {
+    return h("p", { class: "muted small footer-note" }, "✓ Als App installiert. Der PowerPlaner läuft auch ohne Internet.");
+  }
+  let hidden = false;
+  try { hidden = localStorage.getItem(HINT_KEY) === "1"; } catch { /* egal */ }
+  if (hidden) return null;
+  const hide = () => { try { localStorage.setItem(HINT_KEY, "1"); } catch { /* egal */ } render(); };
+  let body;
+  if (installPrompt) {
+    body = [
+      h("p", {}, "Installier den PowerPlaner als App. Dann hat er ein eigenes Symbol und läuft auch ohne Internet, z. B. auf dem Gelände."),
+      h("button", { class: "btn primary", onclick: async () => {
+        const e = installPrompt; installPrompt = null;
+        e.prompt();
+        try { await e.userChoice; } catch { /* egal */ }
+        render();
+      } }, "📲 Als App installieren"),
+    ];
+  } else if (isIOS()) {
+    body = [h("p", {}, "Tipp: In Safari unten auf das Teilen-Symbol tippen und „Zum Home-Bildschirm“ wählen. Dann hat der PowerPlaner ein eigenes Symbol und läuft auch ohne Internet.")];
+  } else {
+    body = [h("p", {}, "Der PowerPlaner läuft nach dem ersten Öffnen auch ohne Internet. In Chrome und Edge kannst du ihn über das Installieren-Symbol in der Adresszeile als App einrichten.")];
+  }
+  return h("section", { class: "notice info install-hint" },
+    ...body,
+    h("button", { class: "btn small link-btn", onclick: hide }, "Ausblenden"));
+}
+
+function registerServiceWorker() {
+  if (!("serviceWorker" in navigator) || !/^https?:$/.test(location.protocol)) return;
+  const hadController = !!navigator.serviceWorker.controller;
+  navigator.serviceWorker.register("./sw.js").catch(err => console.warn("Offline-Modus nicht verfügbar", err));
+  navigator.serviceWorker.addEventListener("controllerchange", () => {
+    if (hadController) toast("Neue Version ist da.", { label: "Neu laden", run: () => location.reload() });
+  });
+  // Bitten, die Daten nicht automatisch zu löschen (vor allem Safari räumt sonst nach Wochen auf).
+  navigator.storage?.persist?.().catch(() => {});
 }
 
 function renderLibraryCard() {
@@ -1087,7 +1143,7 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.8.0");
+    const { buildStecklisten } = await import("./pdf.js?v=0.9.0");
     const doc = await buildStecklisten(project, computeLoads(project), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
@@ -1122,7 +1178,7 @@ async function renderSchema() {
     return;
   }
   const myHash = location.hash;
-  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.8.0");
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.9.0");
   if (location.hash !== myHash || !page.isConnected) return;
   const layout = layoutSchema(project, loadsNow);
   const holder = h("div", { class: "schema-scroll" });
@@ -1158,7 +1214,7 @@ async function exportSchema() {
   toast("PDF wird erstellt …");
   try {
     const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
-      import("./schema.js?v=0.8.0"), import("./pdf.js?v=0.8.0"),
+      import("./schema.js?v=0.9.0"), import("./pdf.js?v=0.9.0"),
     ]);
     const layout = layoutSchema(project, computeLoads(project));
     const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);
@@ -1516,3 +1572,4 @@ function percentField(label, fraction, onChange) {
 }
 
 render();
+registerServiceWorker();

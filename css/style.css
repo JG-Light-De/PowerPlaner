@@ -513,3 +513,8 @@ input[type="search"] {
 .schema-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: #fff; padding: 4px;
   max-height: calc(100vh - 150px); -webkit-overflow-scrolling: touch; }
 .schema-svg { display: block; }
+
+/* ---------- App installieren ---------- */
+.install-hint { margin-top: 24px; display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.install-hint p { margin: 0; }
+.install-hint .link-btn { background: none; border: none; padding: 4px 0; text-decoration: underline; color: inherit; opacity: .8; }

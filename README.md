@@ -22,4 +22,6 @@ Stromphasenplaner für Veranstaltungen: verteilt Verbraucher auf L1, L2 und L3, 
 
 ## Neue Version veröffentlichen
 
-Browser speichern CSS und JavaScript zwischen. Damit eine neue Version sicher ankommt, steht hinter jeder eingebundenen Datei `?v=<Version>`. Bei jeder Änderung die Versionsnummer überall gleich hochzählen (`index.html`, Importe in `js/*.js` und `APP_VERSION` in `js/app.js`).
+Browser speichern CSS und JavaScript zwischen. Damit eine neue Version sicher ankommt, steht hinter jeder eingebundenen Datei `?v=<Version>`. Bei jeder Änderung die Versionsnummer überall gleich hochzählen (`index.html`, `sw.js`, Importe in `js/*.js` und `APP_VERSION` in `js/app.js`), z. B. `sed -i "s/?v=0.9.0/?v=0.9.1/g" index.html sw.js js/*.js`.
+
+Offline: `sw.js` (Service Worker) speichert beim ersten Besuch alle Dateien der aktuellen Version. Neue Dateien dort in die Liste `FILES` eintragen. `manifest.webmanifest` und `icons/` machen die App installierbar.
