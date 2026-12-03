@@ -2,9 +2,9 @@
 // Am Handy als Vollbild, am Laptop als Fenster. Suche (auch Teilwörter), Filter nach Kategorie und Hersteller,
 // Favoriten und zuletzt genutzte Geräte oben, Mehrfachauswahl mit Stückzahl.
 
-import { h, clear } from "./dom.js?v=0.15.2";
-import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.2";
-import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.2";
+import { h, clear } from "./dom.js?v=0.15.3";
+import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.3";
+import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.3";
 
 const RECENT_KEY = "powerplaner.v1.recentDevices";
 export const CATEGORIES = ["Licht", "Ton", "Catering", "Sonstiges"];
@@ -198,7 +198,7 @@ export function openDevicePicker(opts = {}) {
       const name = h("input", { type: "text", placeholder: "Name, z. B. Hazer", "aria-label": "Name" });
       const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt", "aria-label": "Watt je Stück" });
       const category = h("select", { "aria-label": "Kategorie" }, CATEGORIES.map(c => h("option", { value: c, selected: c === (cat || "Licht") }, c)));
-      const keep = h("input", { type: "checkbox", checked: true });
+      const keep = h("input", { type: "checkbox" });
       if (query.trim()) name.value = query.trim();
       const add = () => {
         if (!name.value.trim()) { name.focus(); return; }

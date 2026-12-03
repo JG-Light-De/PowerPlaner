@@ -17,19 +17,19 @@ import {
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
   POOL_ID, poolItems, isInPool, allOutlets, isOutletFree, plugInto, autoPlace, snapshotNodes, restoreNodes,
-} from "./model.js?v=0.15.2";
+} from "./model.js?v=0.15.3";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.15.2";
+} from "./storage.js?v=0.15.3";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.15.2";
-import { openDevicePicker, CATEGORIES, categoryOf } from "./picker.js?v=0.15.2";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.15.2";
+} from "./transfer.js?v=0.15.3";
+import { openDevicePicker, CATEGORIES, categoryOf } from "./picker.js?v=0.15.3";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.15.3";
 
-const APP_VERSION = "0.15.2";
+const APP_VERSION = "0.15.3";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -1258,7 +1258,7 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.15.2");
+    const { buildStecklisten } = await import("./pdf.js?v=0.15.3");
     const doc = await buildStecklisten(project, computeLoads(project, loadLibrary().devices), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
@@ -1293,7 +1293,7 @@ async function renderSchema() {
     return;
   }
   const myHash = location.hash;
-  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.15.2");
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.15.3");
   if (location.hash !== myHash || !page.isConnected) return;
   const layout = layoutSchema(project, loadsNow);
   const holder = h("div", { class: "schema-scroll" });
@@ -1329,7 +1329,7 @@ async function exportSchema() {
   toast("PDF wird erstellt …");
   try {
     const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
-      import("./schema.js?v=0.15.2"), import("./pdf.js?v=0.15.2"),
+      import("./schema.js?v=0.15.3"), import("./pdf.js?v=0.15.3"),
     ]);
     const layout = layoutSchema(project, computeLoads(project, loadLibrary().devices));
     const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);
@@ -1560,7 +1560,7 @@ function starterCard(lib) {
   const card = h("div", { class: "notice info starter-card" },
     h("p", {}, "Startliste: gängige Scheinwerfer (Robe, Ayrton, GLP, Chauvet, Martin) und Ton (L-Acoustics, RCF) mit Leistung laut Herstellerdatenblatt."),
     h("button", { class: "btn small", onclick: async () => {
-      const { STARTER_DEVICES } = await import("./starter-devices.js?v=0.15.2");
+      const { STARTER_DEVICES } = await import("./starter-devices.js?v=0.15.3");
       const fresh = STARTER_DEVICES.filter(d => !have.has(key(d)));
       if (!fresh.length) { toast("Die Startliste ist schon komplett in deiner Bibliothek."); return; }
       for (const d of fresh) {
@@ -1590,7 +1590,7 @@ function renderLibraryDistros() {
     h("div", { class: "notice info starter-card" },
       h("p", {}, "Fertige Verteiler nach Herstellerangaben (INDU Eventmaster EVM). Werden als eigene Verteiler angelegt, du kannst sie danach anpassen."),
       h("button", { class: "btn small", onclick: async () => {
-        const { STARTER_DISTROS } = await import("./starter-distros.js?v=0.15.2");
+        const { STARTER_DISTROS } = await import("./starter-distros.js?v=0.15.3");
         const have = new Set(tpls.map(t => t.name.toLowerCase()));
         const fresh = STARTER_DISTROS.filter(t => !have.has(t.name.toLowerCase()));
         if (!fresh.length) { toast("Die fertigen Verteiler sind schon alle da."); return; }
