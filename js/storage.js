@@ -1,7 +1,7 @@
 // PowerPlaner – Speichern im Browser (localStorage).
 // Jedes Projekt liegt unter einem eigenen Schlüssel, damit ein kaputtes Projekt nicht alle anderen mitreißt.
 
-import { normalizeProject } from "./model.js?v=0.5.0";
+import { normalizeProject } from "./model.js?v=0.6.0";
 
 const PREFIX = "powerplaner.v1.";
 const INDEX_KEY = PREFIX + "projects";
@@ -105,4 +105,20 @@ export function saveLibrary(lib) {
 
 export function getTemplate(id) {
   return listTemplates().find(t => t.id === id) || null;
+}
+
+// ---------- Datei-Sicherung ----------
+
+const BACKUP_KEY = PREFIX + "lastBackup";
+
+export function getLastBackup() {
+  try { return localStorage.getItem(BACKUP_KEY); } catch { return null; }
+}
+
+export function setLastBackup(iso = new Date().toISOString()) {
+  try { localStorage.setItem(BACKUP_KEY, iso); } catch { /* ignorieren */ }
+}
+
+export function replaceTemplates(list) {
+  return write(TEMPLATES_KEY, list);
 }

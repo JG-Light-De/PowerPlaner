@@ -16,14 +16,18 @@ import {
   autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.5.0";
+} from "./model.js?v=0.6.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
-} from "./storage.js?v=0.5.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.5.0";
+  getLastBackup, setLastBackup, replaceTemplates,
+} from "./storage.js?v=0.6.0";
+import {
+  buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
+} from "./transfer.js?v=0.6.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.6.0";
 
-const APP_VERSION = "0.5.0";
+const APP_VERSION = "0.6.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -166,9 +170,13 @@ function renderList() {
     h("main", { class: "page list-page" },
       !storageAvailable() && h("div", { class: "notice error" },
         "Dein Browser erlaubt gerade kein Speichern (z. B. privates Fenster). Änderungen gehen beim Schließen verloren."),
+      backupReminder(projects),
       h("div", { class: "list-head" },
         h("h1", {}, "Projekte"),
-        h("button", { class: "btn primary", onclick: newProject }, "+ Neues Projekt"),
+        h("div", { class: "head-actions" },
+          h("button", { class: "btn", onclick: openFile }, "📂 Datei öffnen"),
+          h("button", { class: "btn primary", onclick: newProject }, "+ Neues Projekt"),
+        ),
       ),
       projects.length === 0
         ? h("div", { class: "empty" },
@@ -176,8 +184,9 @@ function renderList() {
             h("p", { class: "muted" }, "Leg ein Projekt an und bau darin dein Stromnetz auf: Einspeisung, Unterverteilungen, Abgänge und Gruppen."))
         : h("ul", { class: "project-list" }, projects.map(projectCard)),
       renderLibraryCard(),
+      renderBackupSection(projects),
       h("p", { class: "muted small footer-note" },
-        "Alle Daten bleiben nur in diesem Browser auf diesem Gerät. Export als Datei kommt in Schritt 5."),
+        "Alle Daten bleiben in diesem Browser auf diesem Gerät. Zum Wechseln zwischen Handy und Laptop: Datei speichern, rüberschicken (z. B. AirDrop, Mail, Cloud) und dort mit „Datei öffnen“ laden."),
     ),
   );
 }
@@ -210,6 +219,7 @@ function projectCard(p) {
     ),
     h("div", { class: "project-actions" },
       h("button", { class: "btn small", onclick: () => duplicate(p.id) }, "Duplizieren"),
+      h("button", { class: "btn small", onclick: () => exportProject(loadProject(p.id)) }, "💾 Als Datei"),
       h("button", { class: "btn small danger", onclick: () => removeProject(p) }, "Löschen"),
     ),
   );
@@ -400,6 +410,7 @@ function renderProjectDetail() {
     ),
 
     h("div", { class: "danger-zone" },
+      h("button", { class: "btn", onclick: () => { flushSave(); exportProject(project); } }, "💾 Projekt als Datei speichern"),
       h("a", { class: "btn", href: "#/" }, "Zur Projektliste"),
     ),
   );
@@ -999,6 +1010,175 @@ function deleteNode(node) {
   go(projectHash(project.id, parentId));
 }
 
+// ---------- Speichern und Laden als Datei ----------
+
+const BACKUP_REMIND_DAYS = 14;
+
+function backupReminder(projects) {
+  if (!projects.length) return null;
+  const last = getLastBackup();
+  const days = last ? (Date.now() - new Date(last).getTime()) / 86400000 : Infinity;
+  if (days < BACKUP_REMIND_DAYS) return null;
+  return h("div", { class: "notice warn backup-reminder" },
+    h("span", {}, last
+      ? `Deine letzte Komplett-Sicherung ist ${Math.floor(days)} Tage alt.`
+      : "Du hast noch keine Komplett-Sicherung gemacht. Werden die Browserdaten gelöscht, sind deine Projekte weg."),
+    h("button", { class: "btn small", onclick: exportBackup }, "Jetzt sichern"));
+}
+
+function renderBackupSection(projects) {
+  const last = getLastBackup();
+  return h("section", { class: "templates" },
+    h("div", { class: "list-head" }, h("h1", {}, "Sicherung")),
+    h("div", { class: "project-card backup-card" },
+      h("p", {}, "Speichert alle Projekte und die ganze Bibliothek in einer Datei. Damit kannst du alles auf ein anderes Gerät übertragen oder aufheben."),
+      h("p", { class: "muted small" }, last ? `Letzte Komplett-Sicherung: ${formatDate(last)}` : "Noch keine Komplett-Sicherung."),
+      h("div", { class: "add-row" },
+        h("button", { class: "btn primary", onclick: exportBackup, disabled: !projects.length && !loadLibrary().devices.length && !listTemplates().length }, "💾 Komplett-Sicherung speichern"),
+        h("button", { class: "btn", onclick: openFile }, "📂 Datei öffnen"),
+      ),
+    ),
+  );
+}
+
+// Datei an den Nutzer geben. Am Handy über das Teilen-Menü (z. B. „In Dateien sichern“, AirDrop),
+// sonst als normaler Download.
+async function deliverFile(data, name) {
+  const text = JSON.stringify(data, null, 2);
+  const touch = window.matchMedia("(pointer: coarse)").matches;
+  if (touch && navigator.canShare && typeof File === "function") {
+    const file = new File([text], name, { type: "application/json" });
+    if (navigator.canShare({ files: [file] })) {
+      try {
+        await navigator.share({ files: [file], title: name });
+        return true;
+      } catch (err) {
+        if (err && err.name === "AbortError") return false;
+        // sonst: weiter mit normalem Download
+      }
+    }
+  }
+  const blob = new Blob([text], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = h("a", { href: url, download: name, style: "display:none" });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+  return true;
+}
+
+async function exportProject(p) {
+  if (!p) return;
+  const ok = await deliverFile(buildProjectFile(p, APP_VERSION), fileName(p.name, "project"));
+  if (ok) toast(`„${p.name}“ als Datei gespeichert.`);
+}
+
+async function exportLibrary() {
+  const ok = await deliverFile(buildLibraryFile(loadLibrary(), listTemplates(), APP_VERSION), fileName("PowerPlaner", "library"));
+  if (ok) toast("Bibliothek als Datei gespeichert.");
+}
+
+async function exportBackup() {
+  const projects = listProjects().map(p => loadProject(p.id)).filter(Boolean);
+  const ok = await deliverFile(buildBackupFile(projects, loadLibrary(), listTemplates(), APP_VERSION), fileName("PowerPlaner", "backup"));
+  if (ok) {
+    setLastBackup();
+    toast(`Komplett-Sicherung gespeichert: ${projects.length} Projekte und die Bibliothek.`);
+    render();
+  }
+}
+
+function openFile() {
+  const input = h("input", { type: "file", accept: ".json,application/json", style: "display:none" });
+  input.addEventListener("change", async () => {
+    const file = input.files && input.files[0];
+    input.remove();
+    if (!file) return;
+    try {
+      const parsed = parseFile(await file.text());
+      await importParsed(parsed);
+    } catch (err) {
+      await choose("Datei lässt sich nicht öffnen", err.message || String(err), [{ label: "OK", value: null, primary: true }]);
+    }
+  });
+  document.body.append(input);
+  input.click();
+}
+
+async function importParsed(data) {
+  const summary = [];
+  if (data.kind === "project") {
+    let p = data.projects[0];
+    if (loadProject(p.id)) {
+      const how = await choose("Projekt gibt es schon",
+        `„${p.name}“ ist schon in diesem Browser. Soll es durch die Version aus der Datei ersetzt werden, oder als zusätzliche Kopie dazukommen?`,
+        [{ label: "Ersetzen", value: "replace", primary: true }, { label: "Als Kopie hinzufügen", value: "copy" }, { label: "Abbrechen", value: null }]);
+      if (!how) return;
+      if (how === "copy") p = asCopy(p);
+    }
+    saveProject(p);
+    project = null;
+    go(projectHash(p.id));
+    toast(`„${p.name}“ geöffnet.`);
+    return;
+  }
+
+  if (data.kind === "backup" && data.projects.length) {
+    const existing = data.projects.filter(p => loadProject(p.id));
+    let mode = "replace";
+    if (existing.length) {
+      mode = await choose("Sicherung öffnen",
+        `Die Datei enthält ${data.projects.length} Projekte, davon ${existing.length} schon in diesem Browser. Was soll mit diesen passieren?`,
+        [{ label: "Durch Datei ersetzen", value: "replace", primary: true }, { label: "Behalten, Datei-Version als Kopie", value: "copy" },
+         { label: "Behalten, nur neue übernehmen", value: "skip" }, { label: "Abbrechen", value: null }]);
+      if (!mode) return;
+    }
+    let added = 0, replaced = 0, copied = 0, skipped = 0;
+    for (const p of data.projects) {
+      const exists = !!loadProject(p.id);
+      if (!exists) { saveProject(p); added++; }
+      else if (mode === "replace") { saveProject(p); replaced++; }
+      else if (mode === "copy") { saveProject(asCopy(p)); copied++; }
+      else skipped++;
+    }
+    const pr = k => `${k} ${k === 1 ? "Projekt" : "Projekte"}`;
+    summary.push([added && `${pr(added)} neu`, replaced && `${pr(replaced)} ersetzt`, copied && `${pr(copied)} als Kopie`, skipped && `${pr(skipped)} übersprungen`].filter(Boolean).join(", "));
+  }
+
+  if (data.library) {
+    const lib = mergeLibrary(loadLibrary(), data.library);
+    saveLibrary(lib.library);
+    const tpl = mergeTemplates(listTemplates(), data.templates);
+    replaceTemplates(tpl.templates);
+    const parts = [];
+    if (lib.added) parts.push(`${lib.added} ${lib.added === 1 ? "Gerät" : "Geräte"} neu`);
+    if (lib.updated) parts.push(`${lib.updated} ${lib.updated === 1 ? "Gerät" : "Geräte"} aktualisiert`);
+    if (tpl.added) parts.push(`${tpl.added} Verteiler neu`);
+    if (tpl.updated) parts.push(`${tpl.updated} Verteiler aktualisiert`);
+    summary.push("Bibliothek: " + (parts.join(", ") || "keine Änderungen"));
+  }
+  render();
+  await choose("Datei geöffnet", summary.filter(Boolean).join(". ") + ".", [{ label: "OK", value: true, primary: true }]);
+}
+
+// Einfaches Auswahlfenster mit Knöpfen. Liefert den Wert des gewählten Knopfs.
+function choose(title, text, options) {
+  return new Promise(resolve => {
+    const close = value => { backdrop.remove(); resolve(value); };
+    const backdrop = h("div", { class: "modal-backdrop", onclick: e => { if (e.target === backdrop) close(null); } },
+      h("div", { class: "modal", role: "dialog", "aria-modal": "true", "aria-label": title },
+        h("h2", {}, title),
+        h("p", {}, text),
+        h("div", { class: "modal-actions" },
+          options.map(o => h("button", { class: "btn" + (o.primary ? " primary" : ""), onclick: () => close(o.value) }, o.label))),
+      ));
+    backdrop.addEventListener("keydown", e => { if (e.key === "Escape") close(null); });
+    document.body.append(backdrop);
+    backdrop.querySelector("button").focus();
+  });
+}
+
 // ---------- Bibliothek ----------
 
 function libraryTabs(tab) {
@@ -1015,6 +1195,11 @@ function renderLibrary(tab) {
     h("main", { class: "page" },
       libraryTabs(tab),
       tab === "devices" ? renderLibraryDevices() : renderLibraryDistros(),
+      h("div", { class: "danger-zone" },
+        h("button", { class: "btn", onclick: exportLibrary }, "💾 Bibliothek als Datei speichern"),
+        h("button", { class: "btn", onclick: openFile }, "📂 Datei öffnen"),
+      ),
+      h("p", { class: "muted small" }, "Die Datei enthält alle Geräte und alle deine Verteiler. Beim Öffnen werden gleichnamige Einträge aktualisiert, neue kommen dazu. Es wird nichts gelöscht."),
     ),
   );
 }
