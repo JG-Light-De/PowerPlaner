@@ -4,7 +4,7 @@
 // Alle übrigen Dateien tragen ?v=<Version> und ändern sich nie, deshalb zuerst aus dem Speicher.
 // Bei jedem Release wird ?v= hier mit hochgezählt (siehe README).
 
-const V = "?v=0.11.0";
+const V = "?v=0.12.0";
 const CACHE = "powerplaner-" + V.slice(3);
 const FILES = [
   "./",
@@ -18,6 +18,7 @@ const FILES = [
   "./js/dom.js" + V,
   "./js/pdf.js" + V,
   "./js/schema.js" + V,
+  "./js/starter-devices.js" + V,
   "./js/vendor/jspdf.umd.min.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

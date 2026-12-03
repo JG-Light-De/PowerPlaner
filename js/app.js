@@ -17,18 +17,18 @@ import {
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
   POOL_ID, poolItems, isInPool, allOutlets, isOutletFree, plugInto, autoPlace, snapshotNodes, restoreNodes,
-} from "./model.js?v=0.11.0";
+} from "./model.js?v=0.12.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.11.0";
+} from "./storage.js?v=0.12.0";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.11.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.11.0";
+} from "./transfer.js?v=0.12.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.12.0";
 
-const APP_VERSION = "0.11.0";
+const APP_VERSION = "0.12.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -1263,7 +1263,7 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.11.0");
+    const { buildStecklisten } = await import("./pdf.js?v=0.12.0");
     const doc = await buildStecklisten(project, computeLoads(project, loadLibrary().devices), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
@@ -1298,7 +1298,7 @@ async function renderSchema() {
     return;
   }
   const myHash = location.hash;
-  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.11.0");
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.12.0");
   if (location.hash !== myHash || !page.isConnected) return;
   const layout = layoutSchema(project, loadsNow);
   const holder = h("div", { class: "schema-scroll" });
@@ -1334,7 +1334,7 @@ async function exportSchema() {
   toast("PDF wird erstellt …");
   try {
     const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
-      import("./schema.js?v=0.11.0"), import("./pdf.js?v=0.11.0"),
+      import("./schema.js?v=0.12.0"), import("./pdf.js?v=0.12.0"),
     ]);
     const layout = layoutSchema(project, computeLoads(project, loadLibrary().devices));
     const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);
@@ -1517,6 +1517,7 @@ function renderLibraryDevices() {
   return h("div", { class: "library" },
     h("p", { class: "muted" }, "Gerätetypen mit ihrer maximalen Leistung laut Datenblatt. In einer Gruppe wählst du sie dann beim Eintippen aus, die Watt kommen automatisch mit."),
     h("p", { class: "muted small" }, "Freiwillig je Stück: „FI mA“ = Ableitstrom laut Datenblatt (warnt, wenn an einem FI-Abgang zu viel zusammenkommt). „Anlauf A“ = Einschaltstrom (warnt, wenn beim gleichzeitigen Einschalten die Sicherung fliegen kann). Leer = unbekannt, dann wird nicht gewarnt."),
+    starterCard(lib),
     h("div", { class: "adder lib-adder" },
       h("div", { class: "adder-title" }, "Neues Gerät"),
       h("div", { class: "row-3 lib-row" }, man, name, watts),
@@ -1542,9 +1543,40 @@ function renderLibraryDevices() {
             if (!confirm(`„${libraryDisplayName(d)}“ aus der Bibliothek löschen? In Projekten bleibt es mit seinen Watt erhalten.`)) return;
             lib.devices = lib.devices.filter(x => x.id !== d.id); save(true);
           } }, "×"),
+          d.note ? h("div", { class: "lib-note muted small" }, noteWithLink(d.note)) : null,
         )))
       : h("div", { class: "empty" }, h("p", {}, q ? "Nichts gefunden." : "Noch keine Geräte in der Bibliothek.")),
   );
+}
+
+// Startliste: gängige Geräte mit Werten aus Herstellerdatenblättern (js/starter-devices.js).
+function starterCard(lib) {
+  const key = d => `${(d.manufacturer || "").trim()} ${(d.name || "").trim()}`.trim().toLowerCase();
+  const have = new Set(lib.devices.map(key));
+  const card = h("div", { class: "notice info starter-card" },
+    h("p", {}, "Startliste: gängige Scheinwerfer (Robe, Ayrton, GLP, Chauvet, Martin) und Ton (L-Acoustics, RCF) mit Leistung laut Herstellerdatenblatt."),
+    h("button", { class: "btn small", onclick: async () => {
+      const { STARTER_DEVICES } = await import("./starter-devices.js?v=0.12.0");
+      const fresh = STARTER_DEVICES.filter(d => !have.has(key(d)));
+      if (!fresh.length) { toast("Die Startliste ist schon komplett in deiner Bibliothek."); return; }
+      for (const d of fresh) {
+        const t = createLibraryDevice(d);
+        t.estimated = !!d.estimated;
+        t.category = d.category || "";
+        lib.devices.push(t);
+      }
+      saveLibrary(lib); render();
+      toast(`${fresh.length} Geräte aus der Startliste übernommen. Eigene Einträge wurden nicht verändert.`);
+    } }, "📥 Startliste laden"),
+  );
+  return card;
+}
+
+function noteWithLink(note) {
+  const m = String(note).match(/https?:\/\/\S+/);
+  if (!m) return note;
+  const [before, after] = [note.slice(0, m.index), note.slice(m.index + m[0].length)];
+  return [before, h("a", { href: m[0], target: "_blank", rel: "noopener" }, "Datenblatt"), after];
 }
 
 function renderLibraryDistros() {

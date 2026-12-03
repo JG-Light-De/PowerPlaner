@@ -528,3 +528,9 @@ input[type="search"] {
 .pool .pool-adder { margin-top: 10px; }
 .plug-panel { margin-bottom: 12px; }
 .plug-panel.in-pool select { border-color: var(--warn-border); }
+
+/* ---------- Startliste ---------- */
+.starter-card { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin-bottom: 12px; }
+.starter-card p { margin: 0; flex: 1 1 240px; }
+.lib-note { grid-column: 1 / -1; margin-top: -2px; }
+.lib-note a { color: inherit; }
