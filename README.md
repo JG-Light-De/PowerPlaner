@@ -19,6 +19,8 @@ Stromphasenplaner für Veranstaltungen: verteilt Verbraucher auf L1, L2 und L3, 
 - `js/transfer.js`: Speichern und Laden als Datei (Projekt, Bibliothek, Komplett-Sicherung)
 - `js/pdf.js`: Stecklisten als PDF (A4 hoch, jsPDF liegt in `js/vendor/`)
 - `js/schema.js`: grafisches Schema (Ansicht als SVG und PDF auf A3 quer)
+- `hilfe.html`: Quick-Start und Handbuch (ohne JavaScript, offline verfügbar). Bei neuen Funktionen hier mit beschreiben
+- `hilfe/*.pdf`: dieselben Texte als PDF. Nach jeder Änderung an `hilfe.html` neu erzeugen mit `node tools/hilfe-pdf.mjs` (braucht Playwright mit Chromium) und mit einchecken
 
 ## Neue Version veröffentlichen
 

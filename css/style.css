@@ -83,6 +83,14 @@ h2 { font-size: 1.1rem; margin: 0; }
 }
 .icon-btn:hover { background: rgba(255,255,255,.1); }
 .version { color: #9aa4b0; font-size: .8rem; }
+.help-btn {
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+  width: 34px; height: 34px; border-radius: 50%; border: 1px solid #3a414b;
+  background: #2c323a; color: #fff; font-weight: 800; text-decoration: none;
+}
+.help-btn:hover { background: #3a414b; }
+/* Schmales Handy: in der Projektansicht Platz für den Projektnamen lassen (Hilfe gibt es auf der Startseite). */
+@media (max-width: 420px) { .topbar-right ~ .help-btn { display: none; } }
 .topbar-right { display: flex; align-items: center; gap: 8px; }
 .save-state { font-size: .8rem; color: #9fd8a8; white-space: nowrap; }
 .save-state.error { color: #ff8a80; }
