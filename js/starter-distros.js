@@ -24,7 +24,7 @@ export const STARTER_DISTROS = [
   {
     name: "INDU EVM Multicore III Black Edition",
     connector: "cee63r", fuse: 63,
-    note: "Eingang CEE 63 A, 4x Multicore H-B16 (1-9) mit 24x RCBO 16 A C 30 mA, je Multicore eine Box mit 6x Schuko. ≈ Phasenfolge je Multicore angenommen: Kreis 1–6 = L1, L2, L3, L1, L2, L3. Quelle: https://distro-direct.com/en/power-distribution/eventmaster-evm/black-edition-evm-package-3-99900019",
+    note: "Eingang CEE 63 A, 4x Multicore H-B16 (1-9) mit 24x RCBO 16 A C 30 mA, je Multicore eine Box mit 6x Schuko. Phasenfolge je Multicore (von Joni bestätigt): Kreis 1–6 = L1, L2, L3, L1, L2, L3. Quelle: https://distro-direct.com/en/power-distribution/eventmaster-evm/black-edition-evm-package-3-99900019",
     outlets: multicoreIII(k => PH[(k - 1) % 3]),
   },
   {
