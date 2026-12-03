@@ -6,7 +6,7 @@
 // Jede Datei trägt app, kind und schema. So erkennt die App beim Öffnen, was drin ist,
 // und kann später ältere Dateien auf den neuen Stand bringen.
 
-import { SCHEMA_VERSION, normalizeProject, duplicateProject, uid } from "./model.js?v=0.10.0";
+import { SCHEMA_VERSION, normalizeProject, duplicateProject, uid } from "./model.js?v=0.11.0";
 
 export const APP_ID = "PowerPlaner";
 

@@ -16,18 +16,19 @@ import {
   autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.10.0";
+  POOL_ID, poolItems, isInPool, allOutlets, isOutletFree, plugInto, autoPlace, snapshotNodes, restoreNodes,
+} from "./model.js?v=0.11.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.10.0";
+} from "./storage.js?v=0.11.0";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.10.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.10.0";
+} from "./transfer.js?v=0.11.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.11.0";
 
-const APP_VERSION = "0.10.0";
+const APP_VERSION = "0.11.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -141,6 +142,7 @@ function distributeButton(extraClass = "") {
 }
 
 function runAutoDistribute() {
+  if (poolItems(project).some(g => groupWatts(g) > 0)) { runAutoPlace(); return; }
   const snap = snapshotPhases(project);
   const res = autoDistribute(project);
   flushSave();
@@ -153,6 +155,24 @@ function runAutoDistribute() {
   const text = `${n(res.distributed, "Block", "Blöcke")} verteilt` + (res.changed ? `, ${res.changed} davon geändert` : ", nichts geändert")
     + (res.fixed === 1 ? ". 1 festgepinnter blieb, wo er ist." : res.fixed ? `. ${res.fixed} festgepinnte blieben, wo sie sind.` : ".");
   toast(text, { label: "Rückgängig", run: () => { restorePhases(project, snap); flushSave(); render(); toast("Verteilung rückgängig gemacht."); } });
+}
+
+// Erst die Geräte aus der Liste einstecken, dann alle Phasen ausgleichen. Ein Rückgängig für beides.
+function runAutoPlace() {
+  const snap = snapshotNodes(project);
+  const res = autoPlace(project);
+  const dist = autoDistribute(project);
+  flushSave();
+  render();
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  let text = res.placed.length
+    ? `${n(res.placed.length, "Gerät bzw. Gruppe", "Geräte bzw. Gruppen")} eingesteckt`
+    : "Nichts eingesteckt";
+  if (res.split) text += ` (${n(res.split, "Gruppe", "Gruppen")} dafür in 3 Kreise geteilt)`;
+  text += `, Phasen ausgeglichen.`;
+  if (res.unplaced.length) text += ` ${n(res.unplaced.length, "passt", "passen")} nirgends: ${res.unplaced.map(g => g.name).join(", ")}.`;
+  void dist;
+  toast(text, { label: "Rückgängig", run: () => { restoreNodes(project, snap); flushSave(); render(); toast("Einstecken und Verteilen rückgängig gemacht."); } });
 }
 
 // ---------- Kopfzeile ----------
@@ -325,7 +345,7 @@ function renderProject(node) {
       node ? renderNodeDetail(node) : renderProjectDetail(),
     ),
   );
-  const parent = node ? (node.parentId ? projectHash(project.id, node.parentId) : projectHash(project.id)) : "#/";
+  const parent = node ? (node.parentId && node.parentId !== POOL_ID ? projectHash(project.id, node.parentId) : projectHash(project.id)) : "#/";
   root.append(
     topbar({
       title: h("span", { id: "project-title" }, project.name || "Ohne Namen"),
@@ -351,6 +371,7 @@ function breadcrumb(node) {
   const trail = node ? [...ancestors(project, node), node] : [];
   return h("nav", { class: "breadcrumb", id: "breadcrumb" },
     h("a", { href: projectHash(project.id) }, "Projekt"),
+    isInPool(node) && [h("span", { class: "sep" }, "›"), h("span", {}, "Ohne Steckplatz")],
     trail.map((n, i) => [
       h("span", { class: "sep" }, "›"),
       i === trail.length - 1
@@ -370,6 +391,9 @@ function renderTree(selected) {
     feeds.length
       ? h("ul", {}, feeds.map(f => treeItem(f, selected)))
       : h("p", { class: "muted small tree-empty" }, "Noch keine Einspeisung."),
+    poolItems(project).length > 0 && h("div", { class: "tree-pool" },
+      h("div", { class: "tree-pool-head" }, `Ohne Steckplatz (${poolItems(project).length})`),
+      h("ul", {}, poolItems(project).map(g => treeItem(g, selected)))),
   );
 }
 
@@ -446,6 +470,8 @@ function renderProjectDetail() {
       textArea("Notiz", project.note, v => { project.note = v; scheduleSave(); }),
     ),
 
+    renderPool(),
+
     h("section", { class: "children" },
       h("div", { class: "section-head" },
         h("h2", {}, "Einspeisungen"),
@@ -494,12 +520,17 @@ function renderNodeDetail(node) {
     loadPanel(node),
     (issues.length > 0 || loadIssuesOf(node).length > 0) && h("ul", { class: "issues" },
       [...issues, ...loadIssuesOf(node)].map(i => h("li", { class: `notice ${i.level}` }, i.text))),
+    node.type === "group" && plugPanel(node),
     h("div", { class: "form" }, nodeFields(node)),
     node.type === "group" ? (node.single ? convertToGroupButton(node) : renderDevices(node)) : renderChildren(node),
     h("div", { class: "danger-zone" },
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, -1); scheduleSave(); render(); } }, "↑ Nach oben"),
       h("button", { class: "btn small", onclick: () => { moveNode(project, node.id, 1); scheduleSave(); render(); } }, "↓ Nach unten"),
       node.type === "distro" && h("button", { class: "btn small", onclick: () => saveAsTemplate(node) }, "★ Als meinen Verteiler speichern"),
+      node.type === "group" && !isInPool(node) && h("button", { class: "btn small", onclick: () => {
+        plugInto(project, node.id, POOL_ID); scheduleSave(); render();
+        toast(`„${node.name}“ ausgesteckt. Es steht jetzt in der Liste „Ohne Steckplatz“.`);
+      } }, "↩ Ausstecken"),
       h("button", { class: "btn small danger", onclick: () => deleteNode(node) }, `${type.label} löschen`),
     ),
   );
@@ -744,6 +775,7 @@ function pinnedCount() {
 function projectOverview() {
   const feeds = childrenOf(project, null);
   if (!feeds.length) return null;
+  const pool = poolItems(project);
   // Alle Hinweise im Projekt. „Ohne Phase“ nur bei der Gruppe selbst, nicht noch einmal bei jedem Verteiler darüber.
   const all = [];
   for (const n of project.nodes) {
@@ -762,7 +794,7 @@ function projectOverview() {
       h("button", { class: "btn wide-secondary", onclick: exportStecklisten }, "📄 Stecklisten als PDF"),
       h("a", { class: "btn wide-secondary", href: `#/p/${project.id}/schema` }, "🗺️ Schema"),
     ),
-    h("p", { class: "muted small" }, "Verteilt alle Stromkreise, Gruppen und Einzelgeräte so gleichmäßig wie möglich. Phasen, die du selbst angetippt hast (📌), bleiben, wo sie sind."),
+    h("p", { class: "muted small" }, "Steckt Geräte ohne Steckplatz in freie, passende Abgänge und verteilt dann alle Stromkreise, Gruppen und Einzelgeräte so gleichmäßig wie möglich. Was du selbst eingesteckt oder angetippt hast (📌), bleibt, wo es ist."),
     pinnedCount() > 0 && h("button", { class: "btn small", onclick: () => {
       if (!confirm(`Alle ${pinnedCount()} festgepinnten Phasen lösen? Die Phasen bleiben, dürfen aber wieder automatisch verschoben werden.`)) return;
       for (const g of project.nodes.filter(n => n.type === "group")) {
@@ -771,6 +803,8 @@ function projectOverview() {
       }
       scheduleSave(); render(); toast("Alle Fixierungen gelöst.");
     } }, `📌 Alle ${pinnedCount()} Fixierungen lösen`),
+    pool.length > 0 && h("div", { class: "notice warn" },
+      `${pool.length} ${pool.length === 1 ? "Gerät bzw. Gruppe ist" : "Geräte bzw. Gruppen sind"} noch nicht eingesteckt. „Automatisch verteilen“ steckt sie in freie, passende Abgänge.`),
     all.length
       ? h("ul", { class: "issues" }, all.map(i => h("li", { class: `notice ${i.level}` },
           h("a", { href: projectHash(project.id, i.node.id), class: "issue-link" }, i.node.name), ": ", i.text)))
@@ -790,6 +824,7 @@ function projectOverview() {
 
 function blockPhasePicker(group, block) {
   if (!block.watts && !block.devices.length) return null;
+  if (isInPool(group)) return h("span", { class: "muted small" }, "noch nicht eingesteckt");
   const avail = suppliedPhases(project, group);
   const current = effectiveBlockPhase(project, group, block);
   if (avail.length <= 1) {
@@ -815,6 +850,74 @@ function blockPhasePicker(group, block) {
         scheduleSave(); render();
       },
     }, p, current === p && pinned ? h("span", { class: "pin", "aria-hidden": "true" }, "📌") : null)));
+}
+
+// ---------- Geräteliste ohne Steckplatz ----------
+
+function renderPool() {
+  const pool = poolItems(project);
+  const datalist = knownDatalist();
+  const name = h("input", { type: "text", placeholder: "Gerät, z. B. Hazer", list: "known-devices", "aria-label": "Gerät",
+    oninput: e => { const opt = findKnownOption(e.target.value); if (opt) watts.value = opt.dataset.watts; } });
+  const qty = h("input", { type: "number", min: 1, step: 1, inputmode: "numeric", value: 1, "aria-label": "Stück" });
+  const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt", "aria-label": "Watt je Stück" });
+  const add = () => {
+    const nm = name.value.trim();
+    if (!nm) { name.focus(); return; }
+    if (!watts.value) { watts.focus(); toast("Bitte die Watt je Stück eintragen."); return; }
+    const opt = findKnownOption(nm);
+    const typeId = opt && opt.dataset.lib ? opt.dataset.lib : null;
+    const q = Math.max(1, Math.round(Number(qty.value) || 1));
+    // 1 Stück = Einzelgerät, mehrere = Gruppe (kann dann auf Kreise bzw. Phasen aufgeteilt werden)
+    const g = addNode(project, "group", POOL_ID, { single: q === 1, name: nm });
+    addDevice(project, g.id, { name: nm, watts: watts.value, qty: q, typeId });
+    scheduleSave(); render();
+    toast(q === 1 ? `„${nm}“ eingetragen.` : `Gruppe „${nm}“ mit ${q} Stück eingetragen.`);
+    setTimeout(() => document.querySelector(".pool-adder input")?.focus(), 0);
+  };
+  [name, qty, watts].forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } }));
+  return h("section", { class: "children pool", id: "pool" },
+    datalist,
+    h("div", { class: "section-head" }, h("h2", {}, "Geräte ohne Steckplatz")),
+    h("p", { class: "muted small" }, "Trag hier ein, was mitkommt. „⚡ Automatisch verteilen“ steckt es dann in freie, passende Abgänge und gleicht die Phasen aus. Du kannst Geräte auch selbst einstecken: Gerät öffnen und „Eingesteckt in“ wählen."),
+    pool.length ? h("ul", { class: "child-list" }, pool.map(childRow)) : null,
+    h("div", { class: "device-adder pool-adder" },
+      name,
+      h("label", { class: "dev-num" }, h("span", {}, "Stück"), qty),
+      h("label", { class: "dev-num" }, h("span", {}, "Watt je Stück"), watts),
+      h("button", { class: "btn primary", onclick: add }, "+ Eintragen"),
+    ),
+    h("div", { class: "add-row" },
+      h("button", { class: "btn small", onclick: () => addAndOpen("group", POOL_ID) }, "+ Gruppe mit mehreren Geräten"),
+      pool.length > 0 && childrenOf(project, null).length > 0 && distributeButton("small"),
+    ),
+  );
+}
+
+// „Eingesteckt in“: Abgang wählen oder zurück in die Liste.
+function plugPanel(group) {
+  const parent = group.parentId && group.parentId !== POOL_ID ? getNode(project, group.parentId) : null;
+  if (parent && parent.type !== "outlet") return null;   // z. B. Gruppe direkt an einer Einspeisung
+  const outlets = allOutlets(project);
+  const label = x => {
+    const ph = suppliedPhases(project, x.node);
+    const busy = x.node.id !== group.parentId && !isOutletFree(project, x.node);
+    return `${x.path} (${ph.join("/") || "keine Phase"}, ${x.node.fuse} A)${busy ? " · belegt" : ""}`;
+  };
+  return h("section", { class: "plug-panel" + (isInPool(group) ? " in-pool" : "") },
+    field("Eingesteckt in", h("select", {
+      onchange: e => {
+        plugInto(project, group.id, e.target.value);
+        scheduleSave(); render();
+        toast(e.target.value === POOL_ID ? "Ausgesteckt." : "Eingesteckt.");
+      },
+    },
+      h("option", { value: POOL_ID, selected: isInPool(group) }, "– noch nicht eingesteckt –"),
+      outlets.map(x => h("option", { value: x.node.id, selected: x.node.id === group.parentId }, label(x)))),
+    isInPool(group)
+      ? h("span", { class: "muted small" }, outlets.length ? "Selbst wählen oder in der Projektübersicht „Automatisch verteilen“ tippen." : "Im Projekt gibt es noch keine Abgänge.")
+      : null),
+  );
 }
 
 // ---------- Einzelgerät (direkt am Abgang, z. B. Nebelmaschine) ----------
@@ -853,7 +956,7 @@ function renderSingleDevice(node) {
     ),
     field("Liegt auf Phase", h("div", { class: "single-phase" },
       blockPhasePicker(node, groupBlocks(node)[0]) || h("span", { class: "muted" }, "–"),
-      h("span", { class: "muted small" }, suppliedPhases(project, node).length > 1 ? "Antippen, um die Phase festzulegen." : "Ergibt sich aus dem Abgang."))),
+      h("span", { class: "muted small" }, isInPool(node) ? "" : suppliedPhases(project, node).length > 1 ? "Antippen, um die Phase festzulegen." : "Ergibt sich aus dem Abgang."))),
     extrasFields(d, upd),
     !d.typeId && h("button", { class: "btn small", onclick: () => addToLibrary(node, d) }, "★ In die Bibliothek übernehmen"),
   ];
@@ -1060,7 +1163,7 @@ function childRow(child) {
           [summary, count ? `${count} darunter` : ""].filter(Boolean).join(" · ") || nodeLabel(child)),
       ),
       usePill(child),
-      phaseBadges(suppliedPhases(project, child)),
+      isInPool(child) ? null : phaseBadges(suppliedPhases(project, child)),
       h("span", { class: "chevron" }, "›"),
     ),
   );
@@ -1091,7 +1194,7 @@ function deleteNode(node) {
   const parentId = node.parentId;
   removeNode(project, node.id);
   flushSave();
-  go(projectHash(project.id, parentId));
+  go(parentId === POOL_ID ? projectHash(project.id) : projectHash(project.id, parentId));
 }
 
 // ---------- Speichern und Laden als Datei ----------
@@ -1160,7 +1263,7 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.10.0");
+    const { buildStecklisten } = await import("./pdf.js?v=0.11.0");
     const doc = await buildStecklisten(project, computeLoads(project, loadLibrary().devices), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
@@ -1195,7 +1298,7 @@ async function renderSchema() {
     return;
   }
   const myHash = location.hash;
-  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.10.0");
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.11.0");
   if (location.hash !== myHash || !page.isConnected) return;
   const layout = layoutSchema(project, loadsNow);
   const holder = h("div", { class: "schema-scroll" });
@@ -1231,7 +1334,7 @@ async function exportSchema() {
   toast("PDF wird erstellt …");
   try {
     const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
-      import("./schema.js?v=0.10.0"), import("./pdf.js?v=0.10.0"),
+      import("./schema.js?v=0.11.0"), import("./pdf.js?v=0.11.0"),
     ]);
     const layout = layoutSchema(project, computeLoads(project, loadLibrary().devices));
     const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);

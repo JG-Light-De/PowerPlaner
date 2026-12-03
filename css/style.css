@@ -521,3 +521,10 @@ input[type="search"] {
 
 .extras { margin: 4px 0 12px; }
 .extras summary { cursor: pointer; font-weight: 600; color: var(--muted); padding: 6px 0; }
+
+/* ---------- Geräte ohne Steckplatz ---------- */
+.tree-pool { margin-top: 14px; padding-top: 10px; border-top: 1px dashed var(--border); }
+.tree-pool-head { font-size: .8rem; font-weight: 700; color: var(--muted); padding: 0 8px 4px; text-transform: uppercase; letter-spacing: .03em; }
+.pool .pool-adder { margin-top: 10px; }
+.plug-panel { margin-bottom: 12px; }
+.plug-panel.in-pool select { border-color: var(--warn-border); }

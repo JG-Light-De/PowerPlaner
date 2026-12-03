@@ -213,7 +213,9 @@ export function addNode(project, type, parentId, props = {}) {
   if (parent && !NODE_TYPES[parent.type].children.includes(type)) {
     throw new Error(`${NODE_TYPES[type].label} kann nicht unter ${NODE_TYPES[parent.type].label} hängen.`);
   }
-  if (!parent && type !== "feed") throw new Error("Oberste Ebene ist immer eine Einspeisung.");
+  const inPool = parentId === POOL_ID;
+  if (inPool && type !== "group") throw new Error("In die Geräteliste kommen nur Geräte und Gruppen.");
+  if (!parent && !inPool && type !== "feed") throw new Error("Oberste Ebene ist immer eine Einspeisung.");
   const base = defaultsFor(type);
   // Eine Unterverteilung steckt im Abgang bzw. in der Einspeisung darüber: gleicher Stecker, gleiche Absicherung.
   if (type === "distro" && parent && parent.connector && !props.connector) {
@@ -297,7 +299,7 @@ export function duplicateProject(project) {
     map.set(n.id, newId);
     n.id = newId;
   }
-  for (const n of copy.nodes) n.parentId = n.parentId ? map.get(n.parentId) : null;
+  for (const n of copy.nodes) n.parentId = n.parentId === POOL_ID ? POOL_ID : n.parentId ? map.get(n.parentId) : null;
   return copy;
 }
 
@@ -816,7 +818,7 @@ export function autoDistribute(project) {
 
   const fixed = [];
   const free = [];
-  for (const g of project.nodes.filter(n => n.type === "group")) {
+  for (const g of project.nodes.filter(n => n.type === "group" && n.parentId !== POOL_ID)) {
     const avail = suppliedPhases(project, g);
     const ups = ancestors(project, g).filter(a => a.type !== "group" && Number(a.fuse) > 0).map(levelOf);
     for (const b of groupBlocks(g)) {
@@ -889,4 +891,171 @@ export function autoDistribute(project) {
   }
   touch(project);
   return { distributed: free.length, changed, fixed: fixed.filter(f => f.avail.length > 1).length };
+}
+
+// ---------- Geräteliste ohne Steckplatz ----------
+// Geräte und Gruppen, die noch nirgends eingesteckt sind, hängen unter dem festen Elternteil POOL_ID.
+// Sie zählen nicht zur Last. „Automatisch einstecken“ sucht ihnen freie, passende Abgänge.
+
+export const POOL_ID = "pool";
+
+export const poolItems = project => childrenOf(project, POOL_ID);
+export const isInPool = node => !!node && node.parentId === POOL_ID;
+
+// Alle Abgänge im Projekt in Baum-Reihenfolge, mit lesbarem Pfad.
+export function allOutlets(project) {
+  const out = [];
+  const walk = (parentId, path) => {
+    for (const n of childrenOf(project, parentId)) {
+      if (n.type === "outlet") out.push({ node: n, path: [...path, n.name].join(" › ") });
+      if (n.type !== "group") walk(n.id, n.type === "outlet" ? [...path, n.name] : [...path, n.name]);
+    }
+  };
+  walk(null, []);
+  return out;
+}
+
+export const isOutletFree = (project, outlet) => childrenOf(project, outlet.id).length === 0;
+
+// Gruppe/Gerät in einen Abgang stecken (oder mit outletId = POOL_ID zurück in die Liste).
+export function plugInto(project, groupId, outletId) {
+  const g = getNode(project, groupId);
+  if (!g || g.type !== "group") return;
+  if (outletId === POOL_ID) {
+    g.parentId = POOL_ID;
+    g.order = nextOrder(project, POOL_ID);
+    g.phases = [...PHASES];
+    g.pinned = false; g.phase = null;
+    for (const c of g.circuits || []) { c.phase = null; c.pinned = false; }
+  } else {
+    const o = getNode(project, outletId);
+    if (!o || !NODE_TYPES[o.type].children.includes("group")) return;
+    g.parentId = outletId;
+    g.order = nextOrder(project, outletId);
+    const avail = suppliedPhases(project, o);
+    if (!(g.phases || []).some(p => avail.includes(p))) g.phases = [...avail];
+  }
+  touch(project);
+}
+
+// Steckt alle Geräte und Gruppen aus der Liste in freie, passende Abgänge.
+// Regeln:
+// - Nur freie Abgänge (an denen noch nichts hängt). Selbst gesteckte Geräte bleiben, wo sie sind.
+// - Am Abgang selbst darf keine Phase über die Reserve kommen (z. B. 80 % von 16 A).
+// - Einzelne Verbraucher lieber an einphasige Abgänge (Schuko, CEE blau), Gruppen mit
+//   mehreren Kreisen lieber an dreiphasige. Kleinste passende Absicherung zuerst.
+// - Bei mehreren passenden Abgängen gewinnt der, der die Phasen darüber am gleichmäßigsten hält.
+// - Eine große Gruppe ohne Kreise wird für einen dreiphasigen Abgang bei Bedarf in 3 Kreise geteilt.
+export function autoPlace(project) {
+  const s = { ...DEFAULT_SETTINGS, ...project.settings };
+  const wattsPerAmp = (s.voltage * s.cosPhi) / s.simultaneity;
+  const items = poolItems(project).filter(g => groupWatts(g) > 0);
+  const empty = poolItems(project).length - items.length;
+  if (!items.length) return { placed: [], unplaced: [], split: 0, empty };
+
+  // Aktuelle Last auf allen Ebenen mit Absicherung
+  const levels = new Map();
+  const levelOf = node => {
+    if (!levels.has(node.id)) levels.set(node.id, { cap: (Number(node.fuse) || 0) * wattsPerAmp, load: { L1: 0, L2: 0, L3: 0 } });
+    return levels.get(node.id);
+  };
+  const upsOf = node => [...ancestors(project, node), node].filter(a => a.type !== "group" && Number(a.fuse) > 0).map(levelOf);
+  for (const g of project.nodes.filter(n => n.type === "group" && n.parentId !== POOL_ID)) {
+    const avail = suppliedPhases(project, g);
+    const ups = upsOf(g);
+    for (const b of groupBlocks(g)) {
+      if (!b.watts || !avail.length) continue;
+      const ph = effectiveBlockPhase(project, g, b);
+      if (ph) for (const lv of ups) lv.load[ph] += b.watts;
+      else for (const p of avail) for (const lv of ups) lv.load[p] += b.watts / avail.length;
+    }
+  }
+  const term = (w, cap) => {
+    if (cap <= 0) return 0;
+    const u = w / cap;
+    return u * u + 20 * Math.max(0, u - s.reserve) ** 2 + 200 * Math.max(0, u - 1) ** 2;
+  };
+
+  // Blöcke einer Gruppe auf die Phasen eines Abgangs legen (größte zuerst). Liefert null, wenn es am Abgang nicht passt.
+  const tryPlace = (blocks, phases, ups, outletLevel, limitShare) => {
+    const add = { L1: 0, L2: 0, L3: 0 };
+    let cost = 0;
+    for (const w of [...blocks].sort((a, b) => b - a)) {
+      let best = null, bestC = Infinity;
+      for (const p of phases) {
+        const c = ups.filter(lv => lv !== outletLevel).reduce((sum, lv) => sum + term(lv.load[p] + add[p] + w, lv.cap) - term(lv.load[p] + add[p], lv.cap), 0);
+        if (c < bestC) { bestC = c; best = p; }
+      }
+      add[best] += w; cost += bestC;
+    }
+    const limit = outletLevel.cap * limitShare;
+    if (outletLevel.cap > 0 && phases.some(p => outletLevel.load[p] + add[p] > limit + 1e-6)) return null;
+    return { add, cost };
+  };
+
+  // Probeweise Aufteilung in 3 Kreise (ohne das Projekt zu ändern)
+  const splitBlocks = g => {
+    const units = [];
+    for (const d of g.devices || []) for (let i = 0; i < (Number(d.qty) || 0); i++) units.push(Number(d.watts) || 0);
+    if (units.length < 2) return null;
+    const total = units.reduce((a, b) => a + b, 0);
+    const bins = [0, 0, 0];
+    let acc = 0;
+    for (const w of units) { bins[Math.min(2, Math.floor(((acc + w / 2) / total) * 3))] += w; acc += w; }
+    return bins.filter(b => b > 0);
+  };
+
+  items.sort((a, b) => groupWatts(b) - groupWatts(a));
+  const placed = [], unplaced = [];
+  let split = 0;
+  const taken = new Set();
+  const outlets = allOutlets(project).map(x => x.node);
+
+  for (const g of items) {
+    const blocks = groupBlocks(g).filter(b => b.watts > 0).map(b => b.watts);
+    const multi = blocks.length > 1;
+    const canSplit = !(g.circuits || []).length && !g.single;
+    let best = null;
+    // Erst nur Abgänge, die unter der Reserve bleiben; wenn keiner passt, bis 100 % (dann gibt es eine Warnung).
+    for (const limitShare of [s.reserve, 1]) {
+      for (const o of outlets) {
+        if (taken.has(o.id) || !isOutletFree(project, o)) continue;
+        const oAvail = suppliedPhases(project, o);
+        const phases = oAvail.filter(p => (g.phases || PHASES).includes(p));
+        if (!phases.length) continue;
+        const ups = upsOf(o);
+        const outletLevel = levelOf(o);
+        const three = phases.length > 1;
+        let res = tryPlace(blocks, phases, ups, outletLevel, limitShare);
+        let doSplit = false;
+        if (!res && three && canSplit) {
+          const sb = splitBlocks(g);
+          if (sb && sb.length > 1) { res = tryPlace(sb, phases, ups, outletLevel, limitShare); doSplit = !!res; }
+        }
+        if (!res) continue;
+        // Vorlieben: passender Steckertyp, dann kleinste Absicherung, dann gleichmäßige Phasen darüber
+        let score = (Number(o.fuse) || 0) / 16 + res.cost;
+        if (three && !multi && !doSplit) score += 3;     // Einzelverbraucher an CEE rot nur, wenn nötig
+        if (!three && multi) score += 0.5;
+        if (doSplit) score += 0.2;
+        if (!best || score < best.score - 1e-9) best = { o, score, res, doSplit };
+      }
+      if (best) break;
+    }
+    if (!best) { unplaced.push(g); continue; }
+    if (best.doSplit) { splitGroup(project, g.id, 3); split++; }
+    plugInto(project, g.id, best.o.id);
+    taken.add(best.o.id);
+    for (const lv of upsOf(best.o)) for (const p of PHASES) lv.load[p] += best.res.add[p];
+    placed.push({ group: g, outlet: best.o });
+  }
+  touch(project);
+  return { placed, unplaced, split, empty };
+}
+
+// Ganze Momentaufnahme für „Rückgängig“ nach dem Einstecken.
+export const snapshotNodes = project => JSON.stringify(project.nodes);
+export function restoreNodes(project, snap) {
+  project.nodes = JSON.parse(snap);
+  touch(project);
 }
