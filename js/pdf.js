@@ -7,7 +7,7 @@
 import {
   PHASES, CONNECTORS, childrenOf, ancestors, getNode, groupBlocks, effectiveBlockPhase,
   suppliedPhases, connectorPhaseCount, structureIssues, formatWatts, formatAmps, deviceWatts,
-} from "./model.js?v=0.13.0";
+} from "./model.js?v=0.14.0";
 
 const PAGE_W = 210, PAGE_H = 297, M = 14, CW = PAGE_W - 2 * M;
 const PT = 0.3528; // mm pro Punkt
