@@ -2,9 +2,9 @@
 // Am Handy als Vollbild, am Laptop als Fenster. Suche (auch Teilwörter), Filter nach Kategorie und Hersteller,
 // Favoriten und zuletzt genutzte Geräte oben, Mehrfachauswahl mit Stückzahl.
 
-import { h, clear } from "./dom.js?v=0.15.3";
-import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.3";
-import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.3";
+import { h, clear } from "./dom.js?v=0.15.4";
+import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.4";
+import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.4";
 
 const RECENT_KEY = "powerplaner.v1.recentDevices";
 export const CATEGORIES = ["Licht", "Ton", "Catering", "Sonstiges"];

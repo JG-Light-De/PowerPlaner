@@ -5,9 +5,9 @@
 // (zusätzlich mit Rahmenmuster), damit es auch in Schwarz-Weiß eindeutig ist.
 
 import {
-  PHASES, CONNECTORS, childrenOf, ancestors, getNode, groupBlocks, effectiveBlockPhase,
-  suppliedPhases, connectorPhaseCount, structureIssues, formatWatts, formatAmps, deviceWatts,
-} from "./model.js?v=0.15.3";
+  PHASES, CONNECTORS, safeSettings, childrenOf, ancestors, getNode, groupBlocks, effectiveBlockPhase,
+  suppliedPhases, structureIssues, formatWatts, formatAmps, deviceWatts,
+} from "./model.js?v=0.15.4";
 
 const PAGE_W = 210, PAGE_H = 297, M = 14, CW = PAGE_W - 2 * M;
 const PT = 0.3528; // mm pro Punkt
@@ -199,7 +199,9 @@ function outletTable(w, project, rows, loads) {
     // Phase(n)
     row.phases.forEach((p, i) => phaseBox(doc, col.phase + 1, y0 + 1.5 + i * 9, p, 13, 7.5));
     // Absicherung
-    w.font(12, "bold"); doc.text(clean(row.fuseText), col.fuse + 1, y0 + 6);
+    // Absicherung in der schmalen Spalte: Wert oben, „FI“ darunter (sonst ragt der Text in „Angeschlossen“)
+    w.font(11, "bold"); doc.text(clean(row.fuseText), col.fuse + 1, y0 + 6);
+    if (row.fuseNote) { w.font(10, "bold"); doc.text(row.fuseNote, col.fuse + 1, y0 + 11); }
     // Angeschlossen
     let cy = y0 + 1.5;
     for (const l of connLines) {
@@ -246,7 +248,7 @@ function issueList(w, issues) {
 export async function buildStecklisten(project, loads, appVersion) {
   const { jsPDF } = await loadJsPDF();
   const doc = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
-  const s = project.settings;
+  const s = safeSettings(project.settings);
   const w = new Writer(doc, project.name);
 
   // Reihenfolge der Seiten: jede Einspeisung, danach ihre Verteiler (in Baum-Reihenfolge)
@@ -260,7 +262,7 @@ export async function buildStecklisten(project, loads, appVersion) {
   // ---------- Seite 1: Gesamtübersicht ----------
   w.text("Stecklisten", 24, "bold");
   w.text(project.name || "Projekt", 18, "bold");
-  const meta = [project.date ? new Date(project.date).toLocaleDateString("de-DE") : "", project.location].filter(Boolean).join("  ·  ");
+  const meta = [project.date ? String(project.date).split("-").reverse().join(".") : "", project.location].filter(Boolean).join("  ·  ");
   if (meta) w.text(meta, 13);
   w.text(`Gerechnet mit ${s.voltage} V pro Phase, cos phi ${String(s.cosPhi).replace(".", ",")}, Gleichzeitigkeit ${Math.round(s.simultaneity * 100)} %, Warnung ab ${Math.round(s.reserve * 100)} % der Absicherung.`, 10, "normal", { color: [80, 80, 80] });
   w.space(4);
@@ -334,8 +336,8 @@ export async function buildStecklisten(project, loads, appVersion) {
         rows.push({
           node: o,
           typeText: oc ? oc.label : "",
-          phases: suppliedPhases(project, o).length ? (connectorPhaseCount(o) === 1 ? [o.phase] : suppliedPhases(project, o)) : [],
-          fuseText: `${o.characteristic || ""}${o.fuse} A${o.rcd ? " FI" : ""}`,
+          phases: suppliedPhases(project, o),
+          fuseText: `${o.characteristic || ""}${o.fuse} A`, fuseNote: o.rcd ? "FI" : "",
           lines: connectedLines(project, o),
           loadLines: loadLinesFor(loads.get(o.id), s),
         });

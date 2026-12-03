@@ -16,20 +16,20 @@ import {
   autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-  POOL_ID, poolItems, isInPool, allOutlets, isOutletFree, plugInto, autoPlace, snapshotNodes, restoreNodes,
-} from "./model.js?v=0.15.3";
+  outletPhase, POOL_ID, poolItems, isInPool, allOutlets, isOutletFree, plugInto, autoPlace, snapshotNodes, restoreNodes,
+} from "./model.js?v=0.15.4";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.15.3";
+} from "./storage.js?v=0.15.4";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.15.3";
-import { openDevicePicker, CATEGORIES, categoryOf } from "./picker.js?v=0.15.3";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.15.3";
+} from "./transfer.js?v=0.15.4";
+import { openDevicePicker, CATEGORIES, categoryOf } from "./picker.js?v=0.15.4";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.15.4";
 
-const APP_VERSION = "0.15.3";
+const APP_VERSION = "0.15.4";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -145,6 +145,7 @@ function distributeButton(extraClass = "") {
 function runAutoDistribute() {
   if (poolItems(project).some(g => groupWatts(g) > 0)) { runAutoPlace(); return; }
   const snap = snapshotPhases(project);
+  const owner = project;
   const res = autoDistribute(project);
   flushSave();
   render();
@@ -155,12 +156,17 @@ function runAutoDistribute() {
   const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
   const text = `${n(res.distributed, "Block", "Blöcke")} verteilt` + (res.changed ? `, ${res.changed} davon geändert` : ", nichts geändert")
     + (res.fixed === 1 ? ". 1 festgepinnter blieb, wo er ist." : res.fixed ? `. ${res.fixed} festgepinnte blieben, wo sie sind.` : ".");
-  toast(text, { label: "Rückgängig", run: () => { restorePhases(project, snap); flushSave(); render(); toast("Verteilung rückgängig gemacht."); } });
+  toast(text, { label: "Rückgängig", run: () => {
+    // Nur im selben Projekt rückgängig machen (der Hinweis bleibt auch beim Seitenwechsel kurz stehen).
+    if (project !== owner) { toast("Rückgängig geht nur im selben Projekt."); return; }
+    restorePhases(project, snap); flushSave(); render(); toast("Verteilung rückgängig gemacht.");
+  } });
 }
 
 // Erst die Geräte aus der Liste einstecken, dann alle Phasen ausgleichen. Ein Rückgängig für beides.
 function runAutoPlace() {
   const snap = snapshotNodes(project);
+  const owner = project;
   const res = autoPlace(project);
   const dist = autoDistribute(project);
   flushSave();
@@ -173,7 +179,10 @@ function runAutoPlace() {
   text += `, Phasen ausgeglichen.`;
   if (res.unplaced.length) text += ` ${n(res.unplaced.length, "passt", "passen")} nirgends: ${res.unplaced.map(g => g.name).join(", ")}.`;
   void dist;
-  toast(text, { label: "Rückgängig", run: () => { restoreNodes(project, snap); flushSave(); render(); toast("Einstecken und Verteilen rückgängig gemacht."); } });
+  toast(text, { label: "Rückgängig", run: () => {
+    if (project !== owner) { toast("Rückgängig geht nur im selben Projekt."); return; }
+    restoreNodes(project, snap); flushSave(); render(); toast("Einstecken und Verteilen rückgängig gemacht.");
+  } });
 }
 
 // ---------- Kopfzeile ----------
@@ -491,11 +500,11 @@ function renderProjectDetail() {
       h("summary", {}, "Rechen-Einstellungen"),
       h("p", { class: "muted small" }, "Gelten für die Lastberechnung in diesem Projekt."),
       h("div", { class: "row-2" },
-        numberField("Spannung pro Phase (V)", s.voltage, v => { s.voltage = v; scheduleSave(); }, { min: 100, max: 400, step: 1 }),
-        numberField("Leistungsfaktor cos φ", s.cosPhi, v => { s.cosPhi = v; scheduleSave(); }, { min: 0.5, max: 1, step: 0.01 }),
-        percentField("Gleichzeitigkeit", s.simultaneity, v => { s.simultaneity = v; scheduleSave(); }),
-        percentField("Warnung ab Auslastung", s.reserve, v => { s.reserve = v; scheduleSave(); }),
-        percentField("Schieflast-Warnung ab", s.imbalance, v => { s.imbalance = v; scheduleSave(); }),
+        numberField("Spannung pro Phase (V)", s.voltage, v => { s.voltage = v; scheduleSave(); render(); }, { min: 100, max: 400, step: 1 }),
+        numberField("Leistungsfaktor cos φ", s.cosPhi, v => { s.cosPhi = v; scheduleSave(); render(); }, { min: 0.5, max: 1, step: 0.01 }),
+        percentField("Gleichzeitigkeit", s.simultaneity, v => { s.simultaneity = v; scheduleSave(); render(); }),
+        percentField("Warnung ab Auslastung", s.reserve, v => { s.reserve = v; scheduleSave(); render(); }),
+        percentField("Schieflast-Warnung ab", s.imbalance, v => { s.imbalance = v; scheduleSave(); render(); }),
       ),
     ),
 
@@ -575,7 +584,7 @@ function nodeFields(node) {
     h("div", { class: "phase-picker" },
       PHASES.map(p => h("button", {
         type: "button",
-        class: `phase-btn ${p.toLowerCase()}` + (node.phase === p ? " active" : ""),
+        class: `phase-btn ${p.toLowerCase()}` + ((node.type === "outlet" ? outletPhase(project, node) : node.phase) === p ? " active" : ""),
         disabled: options && !options.includes(p),
         onclick: () => set({ phase: p }, true),
       }, p))));
@@ -1258,7 +1267,7 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.15.3");
+    const { buildStecklisten } = await import("./pdf.js?v=0.15.4");
     const doc = await buildStecklisten(project, computeLoads(project, loadLibrary().devices), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
@@ -1293,7 +1302,7 @@ async function renderSchema() {
     return;
   }
   const myHash = location.hash;
-  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.15.3");
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.15.4");
   if (location.hash !== myHash || !page.isConnected) return;
   const layout = layoutSchema(project, loadsNow);
   const holder = h("div", { class: "schema-scroll" });
@@ -1329,7 +1338,7 @@ async function exportSchema() {
   toast("PDF wird erstellt …");
   try {
     const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
-      import("./schema.js?v=0.15.3"), import("./pdf.js?v=0.15.3"),
+      import("./schema.js?v=0.15.4"), import("./pdf.js?v=0.15.4"),
     ]);
     const layout = layoutSchema(project, computeLoads(project, loadLibrary().devices));
     const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);
@@ -1560,7 +1569,7 @@ function starterCard(lib) {
   const card = h("div", { class: "notice info starter-card" },
     h("p", {}, "Startliste: gängige Scheinwerfer (Robe, Ayrton, GLP, Chauvet, Martin) und Ton (L-Acoustics, RCF) mit Leistung laut Herstellerdatenblatt."),
     h("button", { class: "btn small", onclick: async () => {
-      const { STARTER_DEVICES } = await import("./starter-devices.js?v=0.15.3");
+      const { STARTER_DEVICES } = await import("./starter-devices.js?v=0.15.4");
       const fresh = STARTER_DEVICES.filter(d => !have.has(key(d)));
       if (!fresh.length) { toast("Die Startliste ist schon komplett in deiner Bibliothek."); return; }
       for (const d of fresh) {
@@ -1590,7 +1599,7 @@ function renderLibraryDistros() {
     h("div", { class: "notice info starter-card" },
       h("p", {}, "Fertige Verteiler nach Herstellerangaben (INDU Eventmaster EVM). Werden als eigene Verteiler angelegt, du kannst sie danach anpassen."),
       h("button", { class: "btn small", onclick: async () => {
-        const { STARTER_DISTROS } = await import("./starter-distros.js?v=0.15.3");
+        const { STARTER_DISTROS } = await import("./starter-distros.js?v=0.15.4");
         const have = new Set(tpls.map(t => t.name.toLowerCase()));
         const fresh = STARTER_DISTROS.filter(t => !have.has(t.name.toLowerCase()));
         if (!fresh.length) { toast("Die fertigen Verteiler sind schon alle da."); return; }
@@ -1730,8 +1739,12 @@ function numberField(label, value, onChange, opts = {}) {
   return field(label, h("input", {
     type: "number", inputmode: "decimal", value: value ?? "", min: opts.min, max: opts.max, step: opts.step,
     onchange: e => {
-      const v = parseFloat(String(e.target.value).replace(",", "."));
-      if (!isNaN(v)) onChange(v);
+      let v = parseFloat(String(e.target.value).replace(",", "."));
+      if (isNaN(v)) return;
+      if (opts.min !== undefined) v = Math.max(opts.min, v);
+      if (opts.max !== undefined) v = Math.min(opts.max, v);
+      if (String(v) !== e.target.value) e.target.value = v;
+      onChange(v);
     },
   }));
 }

@@ -5,8 +5,8 @@
 
 import {
   PHASES, CONNECTORS, childrenOf, groupBlocks, effectiveBlockPhase, suppliedPhases,
-  connectorPhaseCount, formatWatts, formatAmps,
-} from "./model.js?v=0.15.3";
+  connectorPhaseCount, outletPhase, formatWatts, formatAmps,
+} from "./model.js?v=0.15.4";
 
 export const PHASE_COLORS = { L1: "#d32f2f", L2: "#f2b705", L3: "#1e63c6" };
 const PHASE_TINT = { L1: "#fbe4e4", L2: "#fdf3cd", L3: "#e1ebf9" };
@@ -139,9 +139,10 @@ export function layoutSchema(project, loads) {
     outlets.forEach((o, i) => {
       const ry = y + 18 + i * ROW;
       const one = connectorPhaseCount(o) === 1;
-      const phs = one ? [o.phase] : suppliedPhases(project, o);
+      const oph = one ? outletPhase(project, o) : null;
+      const phs = one ? [oph] : suppliedPhases(project, o);
       if (i % 2 === 0) rect(x + 0.5, ry, w - 1, ROW, { fill: "#ffffff", stroke: "none" });
-      if (one) phase(x + 2, ry + 1.5, o.phase, 7.5, 5);
+      if (one) phase(x + 2, ry + 1.5, oph, 7.5, 5);
       else phs.forEach((p, k) => phase(x + 1.5 + k * 5.7, ry + 1.8, p, 5.3, 4.4));
       const c = CONNECTORS[o.connector];
       text(x + 19.5, ry + 5.4, fit(o.name, 3.2, w - 36), { size: 3.2, bold: true });
@@ -150,8 +151,8 @@ export function layoutSchema(project, loads) {
       const kids = childrenOf(project, o.id);
       if (kids.length) {
         const startY = Math.max(childY, ry - 2);
-        const color = one ? PHASE_COLORS[o.phase] : "#333";
-        const hh = placeChildren(kids, x + w + GAP_X, startY, { x: x + w, y: ry + ROW / 2, color, sw: one ? 0.8 : 0.6, dash: one ? DASH[o.phase] : null });
+        const color = one ? PHASE_COLORS[oph] : "#333";
+        const hh = placeChildren(kids, x + w + GAP_X, startY, { x: x + w, y: ry + ROW / 2, color, sw: one ? 0.8 : 0.6, dash: one ? DASH[oph] : null });
         childY = startY + hh + GAP_Y;
         used = Math.max(used, childY - GAP_Y - y);
       }
