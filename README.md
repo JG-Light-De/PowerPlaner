@@ -17,6 +17,8 @@ Stromphasenplaner für Veranstaltungen: verteilt Verbraucher auf L1, L2 und L3, 
 - `js/app.js`: Oberfläche (Projektliste, Baum, Detailansicht)
 - `js/dom.js`: kleine Helfer zum Erzeugen von HTML
 - `js/transfer.js`: Speichern und Laden als Datei (Projekt, Bibliothek, Komplett-Sicherung)
+- `js/pdf.js`: Stecklisten als PDF (A4 hoch, jsPDF liegt in `js/vendor/`)
+- `js/schema.js`: grafisches Schema (Ansicht als SVG und PDF auf A3 quer)
 
 ## Neue Version veröffentlichen
 

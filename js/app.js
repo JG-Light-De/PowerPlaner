@@ -16,18 +16,18 @@ import {
   autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.7.0";
+} from "./model.js?v=0.8.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.7.0";
+} from "./storage.js?v=0.8.0";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.7.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.7.0";
+} from "./transfer.js?v=0.8.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.8.0";
 
-const APP_VERSION = "0.7.0";
+const APP_VERSION = "0.8.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -70,6 +70,7 @@ document.addEventListener("visibilitychange", () => {
 function parseRoute() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   if (parts[0] === "p" && parts[1]) {
+    if (parts[2] === "schema") return { view: "schema", projectId: parts[1] };
     return { view: "project", projectId: parts[1], nodeId: parts[2] === "n" ? parts[3] : null };
   }
   if (parts[0] === "bib") {
@@ -101,7 +102,11 @@ function render() {
   renderedHash = location.hash;
   const route = parseRoute();
   if (saveTimer) flushSave();
-  if (route.view === "project") {
+  if (route.view === "schema") {
+    if (!project || project.id !== route.projectId) project = loadProject(route.projectId);
+    if (!project) { go("#/"); return; }
+    renderSchema();
+  } else if (route.view === "project") {
     if (!project || project.id !== route.projectId) project = loadProject(route.projectId);
     if (!project) { go("#/"); return; }
     const node = route.nodeId ? getNode(project, route.nodeId) : null;
@@ -411,6 +416,7 @@ function renderProjectDetail() {
 
     h("div", { class: "danger-zone" },
       h("button", { class: "btn", onclick: exportStecklisten }, "📄 Stecklisten als PDF"),
+      h("a", { class: "btn", href: `#/p/${project.id}/schema` }, "🗺️ Schema ansehen"),
       h("button", { class: "btn", onclick: () => { flushSave(); exportProject(project); } }, "💾 Projekt als Datei speichern"),
       h("a", { class: "btn", href: "#/" }, "Zur Projektliste"),
     ),
@@ -698,6 +704,7 @@ function projectOverview() {
     h("div", { class: "overview-actions" },
       distributeButton("wide"),
       h("button", { class: "btn wide-secondary", onclick: exportStecklisten }, "📄 Stecklisten als PDF"),
+      h("a", { class: "btn wide-secondary", href: `#/p/${project.id}/schema` }, "🗺️ Schema"),
     ),
     h("p", { class: "muted small" }, "Verteilt alle Stromkreise, Gruppen und Einzelgeräte so gleichmäßig wie möglich. Phasen, die du selbst angetippt hast (📌), bleiben, wo sie sind."),
     pinnedCount() > 0 && h("button", { class: "btn small", onclick: () => {
@@ -1080,11 +1087,84 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.7.0");
+    const { buildStecklisten } = await import("./pdf.js?v=0.8.0");
     const doc = await buildStecklisten(project, computeLoads(project), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
     if (ok) toast("Stecklisten als PDF gespeichert.");
+  } catch (err) {
+    console.error(err);
+    await choose("PDF konnte nicht erstellt werden", err.message || String(err), [{ label: "OK", value: null, primary: true }]);
+  }
+}
+
+// ---------- Grafisches Schema ----------
+
+let schemaZoom = null;
+
+async function renderSchema() {
+  clear(root);
+  flushSave();
+  const loadsNow = computeLoads(project);
+  root.append(
+    topbar({
+      title: h("span", {}, `Schema · ${project.name || "Ohne Namen"}`),
+      back: projectHash(project.id),
+      right: h("div", { class: "topbar-right" },
+        h("button", { class: "btn small", onclick: exportSchema }, "📄 PDF (A3)"),
+      ),
+    }),
+  );
+  const page = h("div", { class: "schema-page" });
+  root.append(page);
+  if (!childrenOf(project, null).length) {
+    page.append(h("p", { class: "muted" }, "Noch keine Einspeisung angelegt. Lege im Projekt zuerst eine Einspeisung mit Verteilern an."));
+    return;
+  }
+  const myHash = location.hash;
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.8.0");
+  if (location.hash !== myHash || !page.isConnected) return;
+  const layout = layoutSchema(project, loadsNow);
+  const holder = h("div", { class: "schema-scroll" });
+  holder.innerHTML = schemaSvg(layout);
+  const svg = holder.querySelector("svg");
+  const baseW = (layout.width + 4) * 3.2;
+  const fitZoom = () => Math.min(1, Math.max(0.35, (holder.clientWidth - 8) / baseW));
+  const apply = () => {
+    svg.setAttribute("width", Math.round(baseW * schemaZoom));
+    svg.setAttribute("height", Math.round((layout.height + 4) * 3.2 * schemaZoom));
+    zoomLabel.textContent = `${Math.round(schemaZoom * 100)} %`;
+  };
+  const zoomLabel = h("span", { class: "zoom-label" });
+  const step = f => { schemaZoom = Math.min(3, Math.max(0.25, schemaZoom * f)); apply(); };
+  page.append(
+    h("div", { class: "schema-toolbar" },
+      h("button", { class: "btn small", onclick: () => step(1 / 1.25), "aria-label": "Verkleinern" }, "−"),
+      zoomLabel,
+      h("button", { class: "btn small", onclick: () => step(1.25), "aria-label": "Vergrößern" }, "+"),
+      h("button", { class: "btn small", onclick: () => { schemaZoom = fitZoom(); apply(); } }, "Einpassen"),
+      h("span", { class: "muted small schema-legend" }, "L1 durchgezogen · L2 gestrichelt · L3 gepunktet. Farbige Linie = einphasiger Abgang."),
+    ),
+    holder,
+  );
+  // Handy: nicht winzig starten, lieber seitlich wischen. „Einpassen“ zeigt alles.
+  schemaZoom = Math.max(fitZoom(), Math.min(1, 0.6));
+  apply();
+}
+
+async function exportSchema() {
+  if (!project) return;
+  flushSave();
+  toast("PDF wird erstellt …");
+  try {
+    const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
+      import("./schema.js?v=0.8.0"), import("./pdf.js?v=0.8.0"),
+    ]);
+    const layout = layoutSchema(project, computeLoads(project));
+    const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);
+    const name = fileName(project.name, "project").replace(/\.json$/, "_Schema.pdf");
+    const ok = await deliverBlob(doc.output("blob"), name);
+    if (ok) toast("Schema als PDF gespeichert.");
   } catch (err) {
     console.error(err);
     await choose("PDF konnte nicht erstellt werden", err.message || String(err), [{ label: "OK", value: null, primary: true }]);

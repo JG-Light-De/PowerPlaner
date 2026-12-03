@@ -504,3 +504,12 @@ input[type="search"] {
 @media (min-width: 700px) { .overview-actions { grid-template-columns: 2fr 1fr; } }
 .overview-actions .btn.distribute.wide { margin: 0; }
 .btn.wide-secondary { min-height: 56px; }
+
+/* ---------- Grafisches Schema ---------- */
+.schema-page { padding: 12px 16px 40px; }
+.schema-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 10px; }
+.zoom-label { min-width: 52px; text-align: center; font-variant-numeric: tabular-nums; }
+.schema-legend { flex: 1 1 260px; }
+.schema-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 10px; background: #fff; padding: 4px;
+  max-height: calc(100vh - 150px); -webkit-overflow-scrolling: touch; }
+.schema-svg { display: block; }
