@@ -2,12 +2,12 @@
 // Am Handy als Vollbild, am Laptop als Fenster. Suche (auch Teilwörter), Filter nach Kategorie und Hersteller,
 // Favoriten und zuletzt genutzte Geräte oben, Mehrfachauswahl mit Stückzahl.
 
-import { h, clear } from "./dom.js?v=0.15.0";
-import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.0";
-import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.0";
+import { h, clear } from "./dom.js?v=0.15.1";
+import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.1";
+import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.1";
 
 const RECENT_KEY = "powerplaner.v1.recentDevices";
-export const CATEGORIES = ["Licht", "Ton", "Sonstiges"];
+export const CATEGORIES = ["Licht", "Ton", "Catering", "Sonstiges"];
 const OTHERS = "Aus deinen Projekten";
 
 function readRecent() {
@@ -98,7 +98,7 @@ export function openDevicePicker(opts = {}) {
       const catCount = c => items.filter(i => i.category === c).length;
       chipsCat.append(
         chip("Alle", cat === null, () => { cat = null; man = null; drawChips(); drawList(); }),
-        ...CATEGORIES.filter(c => catCount(c) > 0).map(c => chip(`${c} (${catCount(c)})`, cat === c, () => {
+        ...CATEGORIES.map(c => chip(`${c} (${catCount(c)})`, cat === c, () => {
           cat = cat === c ? null : c; man = null; drawChips(); drawList();
         })),
       );
