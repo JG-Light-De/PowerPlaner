@@ -24,7 +24,8 @@ function append(el, children) {
 }
 
 export function clear(el) {
-  while (el.firstChild) el.removeChild(el.firstChild);
+  // remove() statt removeChild(): wirft keinen Fehler, wenn ein Feld beim Verlassen schon selbst neu gezeichnet hat.
+  while (el.firstChild) el.firstChild.remove();
   return el;
 }
 

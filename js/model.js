@@ -38,6 +38,18 @@ export const DEFAULT_SETTINGS = {
   imbalance: 0.2,      // Schieflast-Warnung ab 20 % der Absicherung (Frage 10)
 };
 
+// Einstellungen in sinnvollen Grenzen halten (z. B. cos φ 0 würde durch null teilen).
+export function safeSettings(settings) {
+  const s = { ...DEFAULT_SETTINGS, ...(settings || {}) };
+  const clamp = (v, lo, hi, def) => { const n = Number(v); return isFinite(n) && n > 0 ? Math.min(hi, Math.max(lo, n)) : def; };
+  s.voltage = clamp(s.voltage, 100, 400, DEFAULT_SETTINGS.voltage);
+  s.cosPhi = clamp(s.cosPhi, 0.5, 1, DEFAULT_SETTINGS.cosPhi);
+  s.simultaneity = clamp(s.simultaneity, 0.01, 1, DEFAULT_SETTINGS.simultaneity);
+  s.reserve = clamp(s.reserve, 0.01, 1, DEFAULT_SETTINGS.reserve);
+  s.imbalance = clamp(s.imbalance, 0.01, 1, DEFAULT_SETTINGS.imbalance);
+  return s;
+}
+
 export function uid(prefix = "n") {
   const rnd = (globalThis.crypto && crypto.randomUUID)
     ? crypto.randomUUID().replace(/-/g, "").slice(0, 12)
@@ -133,6 +145,9 @@ export function suppliedPhases(project, node) {
       return fromParent;
     case "outlet":
       if (connectorPhaseCount(node) === 1) {
+        // Liegt am Verteiler nur eine Phase an (z. B. Schuko-Verteiler an einem L2-Abgang),
+        // liefern alle seine einphasigen Abgänge genau diese Phase, egal was beim Abgang eingetragen ist.
+        if (fromParent.length === 1) return [...fromParent];
         return fromParent.includes(node.phase) ? [node.phase] : [];
       }
       return fromParent.length === 3 ? fromParent : [];
@@ -141,6 +156,12 @@ export function suppliedPhases(project, node) {
     default:
       return fromParent;
   }
+}
+
+// Tatsächliche Phase eines einphasigen Abgangs (für Anzeige, PDF und Schema).
+export function outletPhase(project, node) {
+  const ph = suppliedPhases(project, node);
+  return ph.length === 1 ? ph[0] : node.phase;
 }
 
 // Phasen, die am Elternknoten anliegen (für Auswahllisten).
@@ -157,7 +178,7 @@ export function structureIssues(project, node) {
   const avail = parentPhases(project, node);
 
   if (node.type === "outlet") {
-    if (connectorPhaseCount(node) === 1 && !avail.includes(node.phase)) {
+    if (connectorPhaseCount(node) === 1 && avail.length !== 1 && !avail.includes(node.phase)) {
       issues.push({ level: "error", text: `Phase ${node.phase} liegt am Verteiler nicht an.` });
     }
     if (connectorPhaseCount(node) === 3 && avail.length < 3) {
@@ -171,9 +192,10 @@ export function structureIssues(project, node) {
     const chosen = (node.phases || []).filter(p => PHASES.includes(p));
     if (chosen.length === 0) {
       issues.push({ level: "error", text: "Keine Phase ausgewählt." });
-    } else if (chosen.some(p => !avail.includes(p))) {
-      const missing = chosen.filter(p => !avail.includes(p)).join(", ");
-      issues.push({ level: "warn", text: `${missing} liegt am Abgang nicht an und wird ignoriert.` });
+    } else if (avail.length && !chosen.some(p => avail.includes(p))) {
+      // Nur melden, wenn gar keine der gewählten Phasen anliegt. Zusätzlich gewählte Phasen,
+      // die hier nicht anliegen, sind harmlos (z. B. Einzelgerät an einem Schuko-Abgang).
+      issues.push({ level: "error", text: `Keine der gewählten Phasen (${chosen.join(", ")}) liegt am Abgang an.` });
     }
   }
   if (parent && Number(node.fuse) > 0 && Number(parent.fuse) > 0 && Number(node.fuse) > Number(parent.fuse)
@@ -357,8 +379,11 @@ export function addDistroFromTemplate(project, parentId, tpl) {
   const distro = addNode(project, "distro", parentId, {
     name: tpl.name, connector: tpl.connector, fuse: tpl.fuse, note: tpl.note || "", templateId: tpl.id,
   });
+  const avail = suppliedPhases(project, distro);
   for (const o of tpl.outlets || []) {
-    addNode(project, "outlet", distro.id, { ...o });
+    const props = { ...o };
+    if (CONNECTORS[o.connector] && CONNECTORS[o.connector].phases === 1 && avail.length === 1) props.phase = avail[0];
+    addNode(project, "outlet", distro.id, props);
   }
   return distro;
 }
@@ -392,7 +417,7 @@ export function formatAmps(a) {
 
 // Strom auf einer Phase: Leistung × Gleichzeitigkeit ÷ (Spannung × cos φ)
 export function ampsFor(watts, settings = DEFAULT_SETTINGS) {
-  const s = { ...DEFAULT_SETTINGS, ...settings };
+  const s = safeSettings(settings);
   return (watts * s.simultaneity) / (s.voltage * s.cosPhi);
 }
 
@@ -647,7 +672,7 @@ export const RCD_MA = 30;            // übliche FI-Auslösung an Abgängen
 export const RCD_LEAKAGE_SHARE = 0.3; // Faustregel: Ableitstrom höchstens 30 % des Bemessungsfehlerstroms
 
 export function computeLoads(project, library = null) {
-  const s = { ...DEFAULT_SETTINGS, ...project.settings };
+  const s = safeSettings(project.settings);
   const result = new Map();
 
   function visit(node) {
@@ -804,7 +829,7 @@ export function restorePhases(project, snap) {
 }
 
 export function autoDistribute(project) {
-  const s = { ...DEFAULT_SETTINGS, ...project.settings };
+  const s = safeSettings(project.settings);
   const wattsPerAmp = (s.voltage * s.cosPhi) / s.simultaneity;
 
   // Ebenen mit Absicherung, auf denen die Last gezählt wird
@@ -947,7 +972,7 @@ export function plugInto(project, groupId, outletId) {
 // - Bei mehreren passenden Abgängen gewinnt der, der die Phasen darüber am gleichmäßigsten hält.
 // - Eine große Gruppe ohne Kreise wird für einen dreiphasigen Abgang bei Bedarf in 3 Kreise geteilt.
 export function autoPlace(project) {
-  const s = { ...DEFAULT_SETTINGS, ...project.settings };
+  const s = safeSettings(project.settings);
   const wattsPerAmp = (s.voltage * s.cosPhi) / s.simultaneity;
   const items = poolItems(project).filter(g => groupWatts(g) > 0);
   const empty = poolItems(project).length - items.length;

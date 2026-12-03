@@ -4,7 +4,7 @@
 // Alle übrigen Dateien tragen ?v=<Version> und ändern sich nie, deshalb zuerst aus dem Speicher.
 // Bei jedem Release wird ?v= hier mit hochgezählt (siehe README).
 
-const V = "?v=0.15.3";
+const V = "?v=0.15.4";
 const CACHE = "powerplaner-" + V.slice(3);
 const FILES = [
   "./",
@@ -27,6 +27,7 @@ const FILES = [
   "./js/vendor/jspdf.umd.min.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",
+  "./icons/icon-maskable-512.png",
   "./icons/apple-touch-icon.png",
   "./icons/favicon-32.png",
 ];
@@ -60,9 +61,14 @@ self.addEventListener("fetch", event => {
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
 
-  if (req.mode === "navigate") {
+  // Nur die Seiten der App selbst (Startseite, Hilfe) gesondert behandeln. Andere Aufrufe, z. B. ein
+  // geöffnetes Hilfe-PDF, dürfen nicht als Startseite gespeichert werden.
+  const scope = new URL(self.registration.scope).pathname;
+  const isApp = url.pathname === scope || url.pathname === scope + "index.html";
+  const isHelp = url.pathname === scope + "hilfe.html";
+  if (req.mode === "navigate" && (isApp || isHelp)) {
     // Startseite bzw. Hilfe: Netz zuerst (höchstens 4 Sekunden warten), sonst gespeicherte Version.
-    const page = url.pathname.endsWith("/hilfe.html") ? "./hilfe.html" : "./index.html";
+    const page = isHelp ? "./hilfe.html" : "./index.html";
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
       try {
@@ -77,7 +83,7 @@ self.addEventListener("fetch", event => {
   }
 
   event.respondWith((async () => {
-    const hit = await caches.match(req);
+    const hit = await caches.match(req, { ignoreSearch: req.mode === "navigate" });
     if (hit) return hit;
     const res = await fetch(req);
     if (res.ok && res.type === "basic") {
