@@ -2,9 +2,9 @@
 // Am Handy als Vollbild, am Laptop als Fenster. Suche (auch Teilwörter), Filter nach Kategorie und Hersteller,
 // Favoriten und zuletzt genutzte Geräte oben, Mehrfachauswahl mit Stückzahl.
 
-import { h, clear } from "./dom.js?v=0.15.1";
-import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.1";
-import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.1";
+import { h, clear } from "./dom.js?v=0.15.2";
+import { libraryDisplayName, formatWatts, createLibraryDevice } from "./model.js?v=0.15.2";
+import { loadLibrary, saveLibrary } from "./storage.js?v=0.15.2";
 
 const RECENT_KEY = "powerplaner.v1.recentDevices";
 export const CATEGORIES = ["Licht", "Ton", "Catering", "Sonstiges"];
@@ -74,19 +74,21 @@ export function openDevicePicker(opts = {}) {
 
     // ---------- Aufbau ----------
     const search = h("input", {
-      type: "search", class: "picker-search", placeholder: "Suchen, z. B. mega, spiider, la12 …", "aria-label": "Gerät suchen",
+      type: "search", class: "picker-search", placeholder: "Suchen, z. B. mega", "aria-label": "Gerät suchen",
       oninput: e => { query = e.target.value; drawList(); },
     });
     const chipsCat = h("div", { class: "chip-row", role: "group", "aria-label": "Kategorie" });
     const chipsMan = h("div", { class: "chip-row chip-scroll", role: "group", "aria-label": "Hersteller" });
     const list = h("div", { class: "picker-list" });
+    const customBox = h("div", { class: "pick-custom", hidden: true });
+    const customBtn = h("button", { type: "button", class: "btn small pick-custom-btn", "aria-expanded": "false", onclick: () => toggleCustom() }, "+ Eigenes Gerät");
     const footer = h("div", { class: "picker-footer" });
 
     const panel = h("div", { class: "picker", role: "dialog", "aria-modal": "true", "aria-label": opts.title || "Geräte auswählen" },
       h("div", { class: "picker-head" },
         h("strong", {}, opts.title || "Geräte auswählen"),
         h("button", { class: "icon-btn picker-close", "aria-label": "Schließen", onclick: () => done(null) }, "✕")),
-      h("div", { class: "picker-filters" }, search, chipsCat, chipsMan),
+      h("div", { class: "picker-filters" }, h("div", { class: "picker-searchrow" }, search, customBtn), customBox, chipsCat, chipsMan),
       list,
       footer,
     );
@@ -166,7 +168,7 @@ export function openDevicePicker(opts = {}) {
         blocks.push(section("★ Favoriten", items.filter(i => i.favorite).map(row)));
         blocks.push(section("Zuletzt genutzt", recent.map(k => byKey.get(k)).filter(i => i && !i.favorite).slice(0, 8).map(row)));
       } else if (!filtered.length) {
-        blocks.push(h("p", { class: "muted pick-empty" }, "Nichts gefunden. Unten kannst du ein eigenes Gerät eintragen."));
+        blocks.push(h("p", { class: "muted pick-empty" }, "Nichts gefunden. Mit „+ Eigenes Gerät“ oben trägst du es selbst ein."));
       }
       const groups = new Map();
       for (const it of filtered.filter(i => !i.custom)) {
@@ -177,12 +179,21 @@ export function openDevicePicker(opts = {}) {
       for (const m of names) {
         blocks.push(section(m, groups.get(m).sort((a, b) => a.name.localeCompare(b.name, "de")).map(row)));
       }
-      if (!items.length) blocks.push(h("p", { class: "muted pick-empty" }, "Deine Bibliothek ist noch leer. Unter Bibliothek → Geräte kannst du die Startliste laden. Oder trag unten ein eigenes Gerät ein."));
-      list.append(...blocks.filter(Boolean), customForm());
+      if (!items.length) blocks.push(h("p", { class: "muted pick-empty" }, "Deine Bibliothek ist noch leer. Unter Bibliothek → Geräte kannst du die Startliste laden. Oder trag oben mit „+ Eigenes Gerät“ selbst eins ein."));
+      list.append(...blocks.filter(Boolean));
       list.scrollTop = scroll;
     }
 
     // ---------- Eigenes Gerät ----------
+    function toggleCustom(force) {
+      const open = force ?? customBox.hidden;
+      customBox.hidden = !open;
+      customBtn.setAttribute("aria-expanded", open ? "true" : "false");
+      customBtn.classList.toggle("on", open);
+      clear(customBox);
+      if (open) { customBox.append(...customForm()); customBox.querySelector("input").focus(); }
+    }
+
     function customForm() {
       const name = h("input", { type: "text", placeholder: "Name, z. B. Hazer", "aria-label": "Name" });
       const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt", "aria-label": "Watt je Stück" });
@@ -206,16 +217,17 @@ export function openDevicePicker(opts = {}) {
         if (opts.single) { done([{ name: it.label, watts: it.watts, qty: 1, typeId: it.typeId }]); return; }
         sel.set(it.key, 1);
         query = ""; search.value = "";
+        toggleCustom(false);
         drawChips(); drawList(); drawFooter();
         list.scrollTop = 0;
       };
       [name, watts].forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } }));
-      return h("details", { class: "pick-custom", open: !items.length },
-        h("summary", {}, "Gerät nicht dabei? Eigenes eintragen"),
+      return [
         h("div", { class: "pick-custom-row" }, name, watts, category),
-        h("label", { class: "check" }, keep, " Auch in der Bibliothek speichern"),
-        h("button", { type: "button", class: "btn small", onclick: add }, opts.single ? "Übernehmen" : "Zur Auswahl"),
-      );
+        h("div", { class: "pick-custom-actions" },
+          h("label", { class: "check" }, keep, " Auch in der Bibliothek speichern"),
+          h("button", { type: "button", class: "btn primary small", onclick: add }, opts.single ? "Übernehmen" : "Zur Auswahl")),
+      ];
     }
 
     function drawFooter() {
@@ -235,6 +247,7 @@ export function openDevicePicker(opts = {}) {
     }
 
     drawChips(); drawList(); drawFooter();
+    if (!items.length) toggleCustom(true);
     document.body.append(backdrop);
     document.body.classList.add("picker-open");
     document.addEventListener("keydown", onKey);
