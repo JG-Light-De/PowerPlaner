@@ -500,3 +500,7 @@ input[type="search"] {
 .modal h2 { margin: 0 0 8px; font-size: 1.2rem; }
 .modal p { margin: 0 0 16px; }
 .modal-actions { display: grid; gap: 8px; }
+.overview-actions { display: grid; gap: 8px; margin: 4px 0 6px; }
+@media (min-width: 700px) { .overview-actions { grid-template-columns: 2fr 1fr; } }
+.overview-actions .btn.distribute.wide { margin: 0; }
+.btn.wide-secondary { min-height: 56px; }

@@ -16,18 +16,18 @@ import {
   autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.6.0";
+} from "./model.js?v=0.7.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.6.0";
+} from "./storage.js?v=0.7.0";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.6.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.6.0";
+} from "./transfer.js?v=0.7.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.7.0";
 
-const APP_VERSION = "0.6.0";
+const APP_VERSION = "0.7.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -410,6 +410,7 @@ function renderProjectDetail() {
     ),
 
     h("div", { class: "danger-zone" },
+      h("button", { class: "btn", onclick: exportStecklisten }, "📄 Stecklisten als PDF"),
       h("button", { class: "btn", onclick: () => { flushSave(); exportProject(project); } }, "💾 Projekt als Datei speichern"),
       h("a", { class: "btn", href: "#/" }, "Zur Projektliste"),
     ),
@@ -694,7 +695,10 @@ function projectOverview() {
   const distros = project.nodes.filter(n => n.type === "distro");
   return h("section", { class: "overview" },
     h("div", { class: "section-head" }, h("h2", {}, "Übersicht")),
-    distributeButton("wide"),
+    h("div", { class: "overview-actions" },
+      distributeButton("wide"),
+      h("button", { class: "btn wide-secondary", onclick: exportStecklisten }, "📄 Stecklisten als PDF"),
+    ),
     h("p", { class: "muted small" }, "Verteilt alle Stromkreise, Gruppen und Einzelgeräte so gleichmäßig wie möglich. Phasen, die du selbst angetippt hast (📌), bleiben, wo sie sind."),
     pinnedCount() > 0 && h("button", { class: "btn small", onclick: () => {
       if (!confirm(`Alle ${pinnedCount()} festgepinnten Phasen lösen? Die Phasen bleiben, dürfen aber wieder automatisch verschoben werden.`)) return;
@@ -1044,10 +1048,14 @@ function renderBackupSection(projects) {
 // Datei an den Nutzer geben. Am Handy über das Teilen-Menü (z. B. „In Dateien sichern“, AirDrop),
 // sonst als normaler Download.
 async function deliverFile(data, name) {
-  const text = JSON.stringify(data, null, 2);
+  return deliverBlob(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }), name);
+}
+
+async function deliverBlob(blob, name) {
+  const type = blob.type || "application/octet-stream";
   const touch = window.matchMedia("(pointer: coarse)").matches;
   if (touch && navigator.canShare && typeof File === "function") {
-    const file = new File([text], name, { type: "application/json" });
+    const file = new File([blob], name, { type });
     if (navigator.canShare({ files: [file] })) {
       try {
         await navigator.share({ files: [file], title: name });
@@ -1058,7 +1066,6 @@ async function deliverFile(data, name) {
       }
     }
   }
-  const blob = new Blob([text], { type: "application/json" });
   const url = URL.createObjectURL(blob);
   const a = h("a", { href: url, download: name, style: "display:none" });
   document.body.append(a);
@@ -1066,6 +1073,22 @@ async function deliverFile(data, name) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
   return true;
+}
+
+async function exportStecklisten() {
+  if (!project) return;
+  flushSave();
+  toast("PDF wird erstellt …");
+  try {
+    const { buildStecklisten } = await import("./pdf.js?v=0.7.0");
+    const doc = await buildStecklisten(project, computeLoads(project), APP_VERSION);
+    const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
+    const ok = await deliverBlob(doc.output("blob"), name);
+    if (ok) toast("Stecklisten als PDF gespeichert.");
+  } catch (err) {
+    console.error(err);
+    await choose("PDF konnte nicht erstellt werden", err.message || String(err), [{ label: "OK", value: null, primary: true }]);
+  }
 }
 
 async function exportProject(p) {
