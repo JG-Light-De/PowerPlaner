@@ -1,7 +1,7 @@
 // PowerPlaner – Speichern im Browser (localStorage).
 // Jedes Projekt liegt unter einem eigenen Schlüssel, damit ein kaputtes Projekt nicht alle anderen mitreißt.
 
-import { normalizeProject } from "./model.js?v=0.9.0";
+import { normalizeProject } from "./model.js?v=0.10.0";
 
 const PREFIX = "powerplaner.v1.";
 const INDEX_KEY = PREFIX + "projects";

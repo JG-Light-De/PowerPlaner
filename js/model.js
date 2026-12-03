@@ -451,6 +451,8 @@ export function updateDevice(project, groupId, deviceId, changes) {
   if (!d) return null;
   if ("watts" in changes) changes.watts = Math.max(0, Number(changes.watts) || 0);
   if ("qty" in changes) changes.qty = Math.max(1, Math.round(Number(changes.qty) || 1));
+  if ("leakageMa" in changes) changes.leakageMa = optNumber(changes.leakageMa);
+  if ("inrushA" in changes) changes.inrushA = optNumber(changes.inrushA);
   Object.assign(d, changes);
   touch(project);
   return d;
@@ -551,6 +553,13 @@ export function knownDevices(projects) {
 // Ein Bibliotheks-Gerät ist ein Gerätetyp (z. B. „Robe Spiider“) mit seiner maximalen Leistung.
 // Geräte in Gruppen verweisen über typeId darauf. Später ordnet der Capture-Import Gerätetypen hierüber zu.
 
+// Zahl oder null (leeres Feld = unbekannt, nicht 0).
+export function optNumber(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(String(v).replace(",", "."));
+  return isFinite(n) && n >= 0 ? n : null;
+}
+
 export function libraryDisplayName(t) {
   return [t.manufacturer, t.name].filter(Boolean).join(" ").trim() || "Gerät";
 }
@@ -561,6 +570,8 @@ export function createLibraryDevice(props = {}) {
     manufacturer: (props.manufacturer || "").trim(),
     name: (props.name || "").trim() || "Neues Gerät",
     watts: Math.max(0, Number(props.watts) || 0),
+    leakageMa: optNumber(props.leakageMa),   // FI-Ableitstrom je Stück in mA (leer = unbekannt)
+    inrushA: optNumber(props.inrushA),       // Einschaltstrom (Spitze) je Stück in A (leer = unbekannt)
     note: props.note || "",
     aliases: props.aliases || [],   // weitere Namen, z. B. wie das Gerät in Capture heißt
     createdAt: new Date().toISOString(),
@@ -621,22 +632,43 @@ export function setBlockPhase(project, groupId, circuitId, phase) {
 
 const emptyPhases = () => ({ L1: 0, L2: 0, L3: 0 });
 
-export function computeLoads(project) {
+// Ableitstrom und Einschaltstrom eines Geräts: eigener Wert, sonst Wert aus der Bibliothek, sonst unbekannt (null).
+export function deviceExtras(d, library) {
+  const t = d.typeId && library ? library.find(x => x.id === d.typeId) : null;
+  const pick = k => (d[k] !== null && d[k] !== undefined && d[k] !== "") ? optNumber(d[k]) : (t ? optNumber(t[k]) : null);
+  return { leakageMa: pick("leakageMa"), inrushA: pick("inrushA") };
+}
+
+// Ab welchem Strom ein Leitungsschutzschalter magnetisch (sofort) auslösen kann bzw. sicher auslöst.
+export const TRIP_FACTORS = { B: [3, 5], C: [5, 10], D: [10, 20] };
+export const RCD_MA = 30;            // übliche FI-Auslösung an Abgängen
+export const RCD_LEAKAGE_SHARE = 0.3; // Faustregel: Ableitstrom höchstens 30 % des Bemessungsfehlerstroms
+
+export function computeLoads(project, library = null) {
   const s = { ...DEFAULT_SETTINGS, ...project.settings };
   const result = new Map();
 
   function visit(node) {
-    const r = { watts: emptyPhases(), unassigned: 0, unassignedBlocks: 0, childWorst: "ok" };
+    const r = { watts: emptyPhases(), unassigned: 0, unassignedBlocks: 0, childWorst: "ok",
+                leakage: 0, leakageMissing: 0, inrush: emptyPhases(), inrushMissing: 0 };
     if (node.type === "group") {
       for (const b of groupBlocks(node)) {
-        if (!b.watts) continue;
         const ph = effectiveBlockPhase(project, node, b);
+        for (const d of b.devices) {
+          const x = deviceExtras(d, library);
+          const qty = Number(d.qty) || 0;
+          if (x.leakageMa !== null) r.leakage += x.leakageMa * qty; else r.leakageMissing += qty;
+          if (x.inrushA !== null) { if (ph) r.inrush[ph] += x.inrushA * qty; } else r.inrushMissing += qty;
+        }
+        if (!b.watts) continue;
         if (ph) r.watts[ph] += b.watts;
         else { r.unassigned += b.watts; r.unassignedBlocks++; }
       }
     }
     for (const c of childrenOf(project, node.id)) {
       const cr = visit(c);
+      r.leakage += cr.leakage; r.leakageMissing += cr.leakageMissing; r.inrushMissing += cr.inrushMissing;
+      for (const p of PHASES) r.inrush[p] += cr.inrush[p];
       for (const p of PHASES) r.watts[p] += cr.watts[p];
       r.unassigned += cr.unassigned;
       r.unassignedBlocks += cr.unassignedBlocks;
@@ -687,6 +719,31 @@ function loadIssues(node, r, s) {
   for (const p of PHASES) {
     if (!r.phases.includes(p) && r.watts[p] > 0) {
       issues.push({ level: "error", text: `${formatWatts(r.watts[p])} liegen auf ${p}, obwohl ${p} hier nicht anliegt.` });
+    }
+  }
+  // FI-Ableitstrom (nur an Abgängen mit FI)
+  if (node.type === "outlet" && node.rcd && r.leakage > 0) {
+    const limit = RCD_MA * RCD_LEAKAGE_SHARE;
+    const ma = String(Math.round(r.leakage * 10) / 10).replace(".", ",");
+    if (r.leakage >= RCD_MA / 2) {
+      issues.push({ level: "error", code: "leakage", text: `Ableitstrom zusammen ca. ${ma} mA. Ein ${RCD_MA}-mA-FI kann schon ab ${RCD_MA / 2} mA auslösen. Geräte auf mehrere FI-Abgänge aufteilen.` });
+    } else if (r.leakage > limit) {
+      issues.push({ level: "warn", code: "leakage", text: `Ableitstrom zusammen ca. ${ma} mA, mehr als ${String(limit).replace(".", ",")} mA (30 % des ${RCD_MA}-mA-FI). Gefahr von Fehlauslösungen.` });
+    }
+  }
+  // Einschaltstrom (nur an Abgängen, dort steht die Auslösecharakteristik)
+  if (node.type === "outlet" && r.fuse > 0) {
+    const ch = TRIP_FACTORS[node.characteristic] ? node.characteristic : "B";
+    const [lo, hi] = TRIP_FACTORS[ch];
+    const guess = TRIP_FACTORS[node.characteristic] ? "" : " (Charakteristik nicht eingetragen, gerechnet wie B)";
+    for (const p of r.phases) {
+      const a = r.inrush[p];
+      if (!a) continue;
+      if (a > hi * r.fuse) {
+        issues.push({ level: "error", code: "inrush", text: `${p}: Einschaltstrom zusammen ca. ${Math.round(a)} A. ${ch}${r.fuse} löst ab ${hi * r.fuse} A sicher aus${guess}. Geräte nacheinander einschalten oder aufteilen.` });
+      } else if (a > lo * r.fuse) {
+        issues.push({ level: "warn", code: "inrush", text: `${p}: Einschaltstrom zusammen ca. ${Math.round(a)} A. ${ch}${r.fuse} kann ab ${lo * r.fuse} A auslösen${guess}. Besser nacheinander einschalten.` });
+      }
     }
   }
   if (r.unassigned > 0) {

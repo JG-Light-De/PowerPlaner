@@ -12,22 +12,22 @@ import {
   templateFromDistro, addDistroFromTemplate, templateSummary,
   groupBlocks, groupWatts, groupDeviceCount, deviceWatts, ampsFor, formatWatts, formatAmps,
   addDevice, updateDevice, removeDevice, addCircuit, updateCircuit, removeCircuit, splitGroup, mergeGroup,
-  computeLoads, effectiveBlockPhase, setBlockPhase,
+  computeLoads, effectiveBlockPhase, setBlockPhase, optNumber,
   autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.9.0";
+} from "./model.js?v=0.10.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.9.0";
+} from "./storage.js?v=0.10.0";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.9.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.9.0";
+} from "./transfer.js?v=0.10.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.10.0";
 
-const APP_VERSION = "0.9.0";
+const APP_VERSION = "0.10.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -310,7 +310,7 @@ function removeProject(p) {
 
 function renderProject(node) {
   clear(root);
-  loads = computeLoads(project);
+  loads = computeLoads(project, loadLibrary().devices);
   const workspace = h("div", { class: "workspace" + (treeOpen ? " tree-open" : "") },
     h("aside", {
       class: "tree-pane", "aria-label": "Stromnetz",
@@ -416,7 +416,7 @@ function convertToGroupButton(node) {
 function refreshTree() {
   const tree = document.getElementById("tree");
   if (!tree) return;
-  loads = computeLoads(project);
+  loads = computeLoads(project, loadLibrary().devices);
   const route = parseRoute();
   const node = route.nodeId ? getNode(project, route.nodeId) : null;
   tree.replaceWith(renderTree(node));
@@ -854,8 +854,25 @@ function renderSingleDevice(node) {
     field("Liegt auf Phase", h("div", { class: "single-phase" },
       blockPhasePicker(node, groupBlocks(node)[0]) || h("span", { class: "muted" }, "–"),
       h("span", { class: "muted small" }, suppliedPhases(project, node).length > 1 ? "Antippen, um die Phase festzulegen." : "Ergibt sich aus dem Abgang."))),
+    extrasFields(d, upd),
     !d.typeId && h("button", { class: "btn small", onclick: () => addToLibrary(node, d) }, "★ In die Bibliothek übernehmen"),
   ];
+}
+
+// FI-Ableitstrom und Einschaltstrom eines Geräts. Leer = Wert aus der Bibliothek bzw. unbekannt.
+function extrasFields(d, upd) {
+  const t = d.typeId ? loadLibrary().devices.find(x => x.id === d.typeId) : null;
+  const ph = k => t && t[k] !== null && t[k] !== undefined ? `${String(t[k]).replace(".", ",")} (Bibliothek)` : "unbekannt";
+  const num = (label, key, step, hint) => field(label, h("input", {
+    type: "number", min: 0, step, inputmode: "decimal", value: d[key] ?? "", placeholder: ph(key),
+    onchange: e => upd({ [key]: e.target.value }, true),
+  }), h("span", { class: "muted small" }, hint));
+  return h("details", { class: "extras", open: d.leakageMa != null || d.inrushA != null },
+    h("summary", {}, "FI-Ableitstrom und Einschaltstrom"),
+    h("div", { class: "row-2" },
+      num("Ableitstrom je Stück (mA)", "leakageMa", 0.1, "Für die Warnung an FI-Abgängen."),
+      num("Einschaltstrom je Stück (A)", "inrushA", 1, "Spitzenstrom beim Einschalten."),
+    ));
 }
 
 function renderDevices(group) {
@@ -1143,8 +1160,8 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.9.0");
-    const doc = await buildStecklisten(project, computeLoads(project), APP_VERSION);
+    const { buildStecklisten } = await import("./pdf.js?v=0.10.0");
+    const doc = await buildStecklisten(project, computeLoads(project, loadLibrary().devices), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
     if (ok) toast("Stecklisten als PDF gespeichert.");
@@ -1161,7 +1178,7 @@ let schemaZoom = null;
 async function renderSchema() {
   clear(root);
   flushSave();
-  const loadsNow = computeLoads(project);
+  const loadsNow = computeLoads(project, loadLibrary().devices);
   root.append(
     topbar({
       title: h("span", {}, `Schema · ${project.name || "Ohne Namen"}`),
@@ -1178,7 +1195,7 @@ async function renderSchema() {
     return;
   }
   const myHash = location.hash;
-  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.9.0");
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.10.0");
   if (location.hash !== myHash || !page.isConnected) return;
   const layout = layoutSchema(project, loadsNow);
   const holder = h("div", { class: "schema-scroll" });
@@ -1214,9 +1231,9 @@ async function exportSchema() {
   toast("PDF wird erstellt …");
   try {
     const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
-      import("./schema.js?v=0.9.0"), import("./pdf.js?v=0.9.0"),
+      import("./schema.js?v=0.10.0"), import("./pdf.js?v=0.10.0"),
     ]);
-    const layout = layoutSchema(project, computeLoads(project));
+    const layout = layoutSchema(project, computeLoads(project, loadLibrary().devices));
     const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Schema.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
@@ -1396,6 +1413,7 @@ function renderLibraryDevices() {
 
   return h("div", { class: "library" },
     h("p", { class: "muted" }, "Gerätetypen mit ihrer maximalen Leistung laut Datenblatt. In einer Gruppe wählst du sie dann beim Eintippen aus, die Watt kommen automatisch mit."),
+    h("p", { class: "muted small" }, "Freiwillig je Stück: „FI mA“ = Ableitstrom laut Datenblatt (warnt, wenn an einem FI-Abgang zu viel zusammenkommt). „Anlauf A“ = Einschaltstrom (warnt, wenn beim gleichzeitigen Einschalten die Sicherung fliegen kann). Leer = unbekannt, dann wird nicht gewarnt."),
     h("div", { class: "adder lib-adder" },
       h("div", { class: "adder-title" }, "Neues Gerät"),
       h("div", { class: "row-3 lib-row" }, man, name, watts),
@@ -1411,6 +1429,12 @@ function renderLibraryDevices() {
           h("label", { class: "dev-num" }, h("span", {}, "Watt"),
             h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", value: d.watts,
               onchange: e => { d.watts = Math.max(0, Number(e.target.value) || 0); save(); } })),
+          h("label", { class: "dev-num", title: "Ableitstrom je Stück in mA, für die FI-Warnung. Leer lassen, wenn unbekannt." }, h("span", {}, "FI mA"),
+            h("input", { type: "number", min: 0, step: 0.1, inputmode: "decimal", value: d.leakageMa ?? "", placeholder: "–",
+              onchange: e => { d.leakageMa = optNumber(e.target.value); save(); } })),
+          h("label", { class: "dev-num", title: "Einschaltstrom (Spitze) je Stück in A, für die Sicherungs-Warnung. Leer lassen, wenn unbekannt." }, h("span", {}, "Anlauf A"),
+            h("input", { type: "number", min: 0, step: 1, inputmode: "decimal", value: d.inrushA ?? "", placeholder: "–",
+              onchange: e => { d.inrushA = optNumber(e.target.value); save(); } })),
           h("button", { class: "icon-del", title: "Löschen", "aria-label": "Gerät löschen", onclick: () => {
             if (!confirm(`„${libraryDisplayName(d)}“ aus der Bibliothek löschen? In Projekten bleibt es mit seinen Watt erhalten.`)) return;
             lib.devices = lib.devices.filter(x => x.id !== d.id); save(true);
