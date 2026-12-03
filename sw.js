@@ -22,6 +22,7 @@ const FILES = [
   "./js/pdf.js" + V,
   "./js/schema.js" + V,
   "./js/starter-devices.js" + V,
+  "./js/starter-distros.js" + V,
   "./js/vendor/jspdf.umd.min.js",
   "./icons/icon-192.png",
   "./icons/icon-512.png",

@@ -1585,6 +1585,18 @@ function renderLibraryDistros() {
   const tpls = listTemplates();
   return h("div", { class: "library" },
     h("p", { class: "muted" }, "Deine Stromverteiler mit Eingang, Absicherung und allen Abgängen. In einem Projekt steckst du sie dann mit einem Tipp an eine Einspeisung oder einen Abgang."),
+    h("div", { class: "notice info starter-card" },
+      h("p", {}, "Fertige Verteiler nach Herstellerangaben (INDU Eventmaster EVM). Werden als eigene Verteiler angelegt, du kannst sie danach anpassen."),
+      h("button", { class: "btn small", onclick: async () => {
+        const { STARTER_DISTROS } = await import("./starter-distros.js?v=0.13.0");
+        const have = new Set(tpls.map(t => t.name.toLowerCase()));
+        const fresh = STARTER_DISTROS.filter(t => !have.has(t.name.toLowerCase()));
+        if (!fresh.length) { toast("Die fertigen Verteiler sind schon alle da."); return; }
+        for (const t of fresh) saveTemplate({ ...JSON.parse(JSON.stringify(t)), id: createTemplate().id, updatedAt: new Date().toISOString() });
+        render();
+        toast(`${fresh.length} Verteiler übernommen.`);
+      } }, "📥 INDU-Verteiler laden"),
+    ),
     h("div", { class: "add-row" },
       h("button", { class: "btn primary", onclick: () => {
         const t = createTemplate(`Verteiler ${tpls.length + 1}`);
@@ -1597,7 +1609,7 @@ function renderLibraryDistros() {
           h("a", { class: "project-main", href: `#/bib/verteiler/${t.id}` },
             h("strong", {}, t.name),
             h("span", { class: "muted" }, templateSummary(t)),
-            t.note && h("span", { class: "muted small" }, t.note)),
+            t.note && h("span", { class: "muted small" }, t.note.replace(/\s*Quelle: https?:\/\/\S+/, ""))),
           h("div", { class: "project-actions" },
             h("button", { class: "btn small", onclick: () => {
               const copy = { ...JSON.parse(JSON.stringify(t)), id: createTemplate().id, name: t.name + " (Kopie)" };
