@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1b1f24">
+  <title>PowerPlaner – Hilfe</title>
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <!-- Hilfe-Seite: Quick-Start und Handbuch. Reines HTML ohne JavaScript, läuft offline (sw.js).
+       Die PDFs in hilfe/ werden aus dieser Seite erzeugt: node tools/hilfe-pdf.mjs (siehe README). -->
+  <style>
+    :root {
+      --bg: #f2f3f5; --surface: #fff; --surface-2: #f7f8fa; --text: #1b1f24; --muted: #5b6470;
+      --border: #d6dae0; --accent: #1e63c6; --warn-bg: #fff4d6; --warn-border: #e0b400;
+      --error-bg: #fde5e5; --error-border: #d32f2f; --info-bg: #e7f0fc; --info-border: #7aa5e0;
+      --ok: #2e9d48; --l1: #d32f2f; --l2: #f2b705; --l3: #1e63c6;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #111316; --surface: #1a1d22; --surface-2: #22262c; --text: #eef1f4; --muted: #9aa4b0;
+        --border: #2f353d; --accent: #6fa3f0; --warn-bg: #3a3112; --warn-border: #b38f00;
+        --error-bg: #3d1a1a; --error-border: #e05555; --info-bg: #1a2a40; --info-border: #3f6fae;
+      }
+    }
+    * { box-sizing: border-box; }
+    html { -webkit-text-size-adjust: 100%; scroll-padding-top: 70px; }
+    body {
+      margin: 0; background: var(--bg); color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; font-size: 17px; line-height: 1.5;
+    }
+    a { color: var(--accent); }
+    .topbar {
+      position: sticky; top: 0; z-index: 10; display: flex; align-items: center; gap: 8px;
+      min-height: 56px; padding: 6px 12px; padding-top: max(6px, env(safe-area-inset-top));
+      background: #1b1f24; color: #fff;
+    }
+    .topbar a.back {
+      display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px;
+      border-radius: 10px; font-size: 2rem; line-height: 1; color: #fff; text-decoration: none;
+    }
+    .topbar a.back:hover { background: rgba(255,255,255,.1); }
+    .topbar .title { flex: 1; font-weight: 700; font-size: 1.1rem; }
+    main { max-width: 860px; margin: 0 auto; padding: 16px 16px 48px; }
+    h1 { font-size: 1.6rem; margin: 0 0 6px; line-height: 1.25; }
+    h2 { font-size: 1.3rem; margin: 0 0 10px; line-height: 1.3; }
+    h3 { font-size: 1.05rem; margin: 22px 0 6px; }
+    p, ul, ol { margin: 0 0 12px; }
+    li { margin-bottom: 4px; }
+    section.card {
+      background: var(--surface); border: 1px solid var(--border); border-radius: 12px;
+      padding: 18px 18px 8px; margin: 16px 0;
+    }
+    .muted { color: var(--muted); }
+    .small { font-size: .88rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 4px; }
+    .btn {
+      display: inline-flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 16px;
+      border: 1px solid var(--border); border-radius: 10px; background: var(--surface); color: var(--text);
+      font: inherit; font-weight: 600; text-decoration: none;
+    }
+    .btn.primary { background: #1e63c6; border-color: #1e63c6; color: #fff; }
+    .toc ol { padding-left: 22px; columns: 2 220px; column-gap: 24px; }
+    .toc li { break-inside: avoid; }
+    .ui { /* Beschriftung eines Knopfs in der App */
+      display: inline-block; padding: 0 6px; border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface-2); font-weight: 600; white-space: nowrap; font-size: .95em;
+    }
+    .ph { display: inline-block; min-width: 26px; padding: 0 5px; border-radius: 5px; color: #fff;
+      font-weight: 800; font-size: .78rem; text-align: center; line-height: 1.6; vertical-align: 1px; }
+    .ph.l1 { background: var(--l1); } .ph.l2 { background: var(--l2); color: #1b1f24; } .ph.l3 { background: var(--l3); }
+    .dot { display: inline-block; width: 11px; height: 11px; border-radius: 50%; vertical-align: 0; }
+    .dot.ok { background: var(--ok); } .dot.warn { background: #e0a800; } .dot.error { background: var(--error-border); }
+    .note { border-left: 4px solid var(--info-border); background: var(--info-bg); padding: 10px 12px; border-radius: 8px; margin: 0 0 12px; }
+    .note.warn { border-color: var(--warn-border); background: var(--warn-bg); }
+    .note.error { border-color: var(--error-border); background: var(--error-bg); }
+    table { width: 100%; border-collapse: collapse; margin: 0 0 14px; font-size: .95rem; }
+    th, td { text-align: left; vertical-align: top; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { background: var(--surface-2); font-size: .85rem; }
+    .tree { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .85rem; background: var(--surface-2);
+      border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; overflow-x: auto; white-space: pre; line-height: 1.45; }
+    /* Quick-Start: nummerierte Schritte */
+    ol.steps { list-style: none; padding: 0; counter-reset: s; }
+    ol.steps > li { counter-increment: s; position: relative; padding: 0 0 10px 44px; margin: 0; }
+    ol.steps > li::before {
+      content: counter(s); position: absolute; left: 0; top: 0; width: 32px; height: 32px; border-radius: 50%;
+      background: #1e63c6; color: #fff; font-weight: 800; display: flex; align-items: center; justify-content: center;
+    }
+    ol.steps strong.t { display: block; font-size: 1.05rem; }
+    .qs-foot { display: grid; gap: 10px; grid-template-columns: 1fr; }
+    @media (min-width: 640px) { .qs-foot { grid-template-columns: 1fr 1fr; } }
+    .qs-foot .note { margin: 0; }
+    .print-only { display: none; }
+    footer { text-align: center; padding: 8px 0 24px; }
+
+    @media print {
+      @page { size: A4; margin: 13mm 14mm; }
+      :root { --bg: #fff; --surface: #fff; --surface-2: #f3f4f6; --text: #111; --muted: #555; --border: #c9ced6;
+        --accent: #1e63c6; --warn-bg: #fff4d6; --error-bg: #fde5e5; --info-bg: #e7f0fc; }
+      body { font-size: 10.5pt; line-height: 1.42; background: #fff; }
+      * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+      .topbar, .no-print, .toc { display: none !important; }
+      .print-only { display: block; }
+      main { max-width: none; padding: 0; }
+      section.card { border: none; padding: 0; margin: 0 0 6mm; border-radius: 0; }
+      h2 { break-after: avoid; } h3 { break-after: avoid; margin-top: 14px; }
+      table, .note, .tree, ol.steps > li { break-inside: avoid; }
+      a { color: inherit; text-decoration: none; }
+      #quickstart { break-after: page; }
+      #quickstart h1 { font-size: 18pt; }
+      #quickstart ol.steps > li { padding-bottom: 6px; padding-left: 38px; }
+      #quickstart ol.steps > li::before { width: 26px; height: 26px; font-size: 10pt; }
+      #quickstart { font-size: 10pt; line-height: 1.36; }
+      section.card.chapter { margin-bottom: 8mm; }
+      /* Für den Quick-Start-PDF: nur die erste Seite */
+      body.only-quickstart .handbook { display: none !important; }
+      body.only-quickstart #quickstart { break-after: auto; }
+      body.only-handbook #quickstart { display: none !important; }
+      body.only-handbook .handbook-title { break-before: auto; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <a class="back" href="./" aria-label="Zurück zur App">‹</a>
+    <span class="title">Hilfe</span>
+  </header>
+
+  <main>
+    <section class="card no-print">
+      <h1>Hilfe zum PowerPlaner</h1>
+      <p>Hier findest du den <a href="#quickstart">Quick-Start</a> für den schnellen Einstieg und das <a href="#handbuch">Handbuch</a> mit allen Funktionen. Diese Seite funktioniert auch ohne Internet.</p>
+      <div class="actions">
+        <a class="btn primary" href="hilfe/PowerPlaner-Quick-Start.pdf" download>📄 Quick-Start als PDF (1 Seite)</a>
+        <a class="btn" href="hilfe/PowerPlaner-Handbuch.pdf" download>📄 Handbuch als PDF</a>
+      </div>
+      <p class="muted small">Stand: Version 0.13.0. Zum Ausdrucken einfach das PDF öffnen und drucken.</p>
+    </section>
+
+    <nav class="card toc no-print" aria-label="Inhalt">
+      <h2>Inhalt</h2>
+      <p><a href="#quickstart"><strong>Quick-Start</strong></a> (1 Seite)</p>
+      <p class="muted small" style="margin-bottom:4px">Handbuch:</p>
+      <ol>
+        <li><a href="#begriffe">Begriffe und Aufbau</a></li>
+        <li><a href="#projekte">Projekte</a></li>
+        <li><a href="#stromnetz">Stromnetz aufbauen</a></li>
+        <li><a href="#geraete">Geräte eintragen</a></li>
+        <li><a href="#verteilen">Automatisch verteilen</a></li>
+        <li><a href="#last">Last und Warnungen lesen</a></li>
+        <li><a href="#bibliothek">Bibliothek</a></li>
+        <li><a href="#ausgabe">Stecklisten und Schema</a></li>
+        <li><a href="#sichern">Sichern und Gerät wechseln</a></li>
+        <li><a href="#offline">Offline und als App</a></li>
+        <li><a href="#rechnung">So wird gerechnet</a></li>
+        <li><a href="#faq">Häufige Fragen</a></li>
+      </ol>
+    </nav>
+
+    <!-- ===================== QUICK-START (passt auf 1 Seite A4) ===================== -->
+    <section class="card" id="quickstart">
+      <h1>PowerPlaner – Quick-Start</h1>
+      <p class="muted">Vom leeren Projekt zur fertigen Steckliste in 8 Schritten. App: jg-light-de.github.io/PowerPlaner</p>
+      <ol class="steps">
+        <li><strong class="t">Projekt anlegen</strong>
+          Auf der Startseite <span class="ui">+ Neues Projekt</span> tippen. Name, Datum und Ort eintragen. Alles wird sofort im Browser gespeichert.</li>
+        <li><strong class="t">Einspeisung anlegen</strong>
+          <span class="ui">+ Einspeisung</span> tippen, Anschluss wählen (z. B. CEE 63 A rot) und die Absicherung eintragen. Mehrere Anschlüsse? Für jeden eine Einspeisung.</li>
+        <li><strong class="t">Verteiler einstecken</strong>
+          Einspeisung öffnen. Entweder unter „Einen meiner Verteiler einstecken“ einen gespeicherten Verteiler wählen, oder <span class="ui">+ Leere Unterverteilung</span> und dann die Abgänge eintragen: Typ, Anzahl, Absicherung, <span class="ui">+ Hinzufügen</span>. Einphasige Abgänge kommen reihum auf <span class="ph l1">L1</span> <span class="ph l2">L2</span> <span class="ph l3">L3</span>. Abgang antippen, um die Phase an die Beschriftung am Verteiler anzupassen.</li>
+        <li><strong class="t">Geräte eintragen</strong>
+          Zurück zum Projekt. Unter „Geräte ohne Steckplatz“ Gerät, Stück und Watt je Stück eintragen und <span class="ui">+ Eintragen</span> tippen. Beim Tippen schlägt die App Geräte aus der Bibliothek vor, die Watt kommen dann von selbst. Tipp: Einmal in der Bibliothek <span class="ui">📥 Startliste laden</span>.</li>
+        <li><strong class="t">⚡ Automatisch verteilen</strong>
+          Steckt alle Geräte in freie, passende Abgänge und verteilt die Last so gleichmäßig wie möglich auf L1, L2 und L3. Gefällt es dir nicht: unten im Hinweis <span class="ui">Rückgängig</span>.</li>
+        <li><strong class="t">Prüfen</strong>
+          In der Projektübersicht stehen alle Warnungen. <span class="dot ok"></span> grün = in Ordnung, <span class="dot warn"></span> gelb = über 80 % Reserve oder Schieflast, <span class="dot error"></span> rot = überlastet oder Fehler. Warnung antippen, dann springst du zur Stelle.</li>
+        <li><strong class="t">Von Hand anpassen</strong>
+          Phase bei einem Gerät oder Stromkreis antippen = fest darauf (📌). Die automatische Verteilung lässt das dann in Ruhe. Gerät öffnen und bei „Eingesteckt in“ einen anderen Abgang wählen, um umzustecken.</li>
+        <li><strong class="t">Ausgeben und sichern</strong>
+          <span class="ui">📄 Stecklisten als PDF</span> für den Aufbau, <span class="ui">🗺️ Schema</span> und dort <span class="ui">📄 PDF (A3)</span> für den Überblick. Mit <span class="ui">💾 Projekt als Datei speichern</span> sicherst du das Projekt oder schickst es aufs Handy.</li>
+      </ol>
+      <div class="qs-foot">
+        <div class="note small"><strong>Rechnung:</strong> Strom = Watt ÷ (230 V × 0,9). 1000 W sind etwa 4,8 A. Eine 16-A-Schuko bleibt bis etwa 2,6 kW im grünen Bereich (80 %).</div>
+        <div class="note warn small"><strong>Wichtig:</strong> Der PowerPlaner ist eine Planungshilfe. Er ersetzt nicht die Prüfung vor Ort und nicht die Verantwortung der Elektrofachkraft.</div>
+      </div>
+    </section>
+
+    <!-- ===================== HANDBUCH ===================== -->
+    <div class="handbook">
+    <section class="card handbook-title" id="handbuch">
+      <h1>PowerPlaner – Handbuch</h1>
+      <p>Der PowerPlaner hilft dir, den Strom für eine Veranstaltung zu planen: welche Geräte an welchem Abgang hängen, auf welcher Phase sie liegen und ob jede Absicherung hält. Am Ende bekommst du Stecklisten und ein Schema für den Aufbau.</p>
+      <p>Die App läuft im Browser auf Handy, Tablet, Windows und Mac. Deine Daten bleiben auf deinem Gerät, es gibt kein Konto und keinen Server.</p>
+      <p class="print-only muted small">Online-Version mit aktuellem Stand: jg-light-de.github.io/PowerPlaner/hilfe.html · Handbuch zu Version 0.13.0</p>
+    </section>
+
+    <section class="card chapter" id="begriffe">
+      <h2>1. Begriffe und Aufbau</h2>
+      <p>Ein Projekt ist ein Stromnetz als Baum. Oben steht der Anschluss, unten hängen die Verbraucher.</p>
+      <table>
+        <tr><th>In der App</th><th>Bedeutung</th><th>Kürzel im Baum</th></tr>
+        <tr><td><strong>Einspeisung</strong></td><td>Der Anschluss, an dem alles hängt: Hausanschluss, Aggregat, Wandsteckdose. Hat Steckertyp und Absicherung.</td><td>E</td></tr>
+        <tr><td><strong>Unterverteilung</strong></td><td>Ein Stromverteiler mit Eingang, Absicherung und Abgängen.</td><td>V</td></tr>
+        <tr><td><strong>Abgang</strong></td><td>Eine Steckdose am Verteiler (z. B. Schuko, CEE 16 A rot) mit Absicherung, Charakteristik (B, C, D) und ggf. FI.</td><td>A</td></tr>
+        <tr><td><strong>Gruppe</strong></td><td>Mehrere Geräte an einem Abgang, z. B. eine Traverse mit 8 Spots.</td><td>G</td></tr>
+        <tr><td><strong>Gerät</strong></td><td>Ein einzelner Verbraucher direkt am Abgang, z. B. eine Nebelmaschine.</td><td>•</td></tr>
+        <tr><td><strong>Stromkreis</strong></td><td>Ein Teil einer Gruppe, der komplett auf einer Phase liegt. Eine Gruppe ohne Stromkreise liegt als Ganzes auf einer Phase.</td><td></td></tr>
+      </table>
+      <p>Beispiel:</p>
+      <div class="tree">E  CEE 63 A Halle
+└ V  Verteiler 63/32
+   ├ A  CEE 32 A rot
+   │  └ V  Verteiler 32/16
+   │     ├ A  Schuko 1 (L1) ── G  Traverse 1: 6× Spot
+   │     └ A  Schuko 2 (L2) ── •  Hazer
+   └ A  CEE 16 A rot ── G  Ton FOH (3 Stromkreise)</div>
+      <p>Was wo hängen darf: An eine Einspeisung kommen Unterverteilungen, Gruppen oder Geräte. Eine Unterverteilung hat Abgänge. An einen Abgang kommt eine weitere Unterverteilung, eine Gruppe oder ein Gerät.</p>
+      <p><strong>Phasen</strong> haben immer dieselben Farben: <span class="ph l1">L1</span> rot, <span class="ph l2">L2</span> gelb, <span class="ph l3">L3</span> blau. Neben jedem Element siehst du, welche Phasen dort anliegen.</p>
+
+      <h3>Bedienung am Handy und am Laptop</h3>
+      <ul>
+        <li><strong>Laptop:</strong> Links steht der ganze Baum, rechts das gewählte Element.</li>
+        <li><strong>Handy:</strong> Du siehst immer ein Element. Mit <span class="ui">Übersicht</span> oben rechts klappst du den Baum auf, mit <span class="ui">‹</span> oben links gehst du eine Ebene zurück. Die Pfadzeile („Projekt › Verteiler › …“) führt ebenfalls zurück.</li>
+        <li>Alles wird automatisch gespeichert. Oben rechts steht „Gespeichert“.</li>
+        <li>Mit <span class="ui">↑ Nach oben</span> und <span class="ui">↓ Nach unten</span> änderst du die Reihenfolge, z. B. damit die Stecklisten der Beschriftung am Verteiler folgen.</li>
+      </ul>
+    </section>
+
+    <section class="card chapter" id="projekte">
+      <h2>2. Projekte</h2>
+      <ul>
+        <li><span class="ui">+ Neues Projekt</span> legt ein leeres Projekt an. Oben trägst du Name, Datum, Ort und eine Notiz ein.</li>
+        <li><span class="ui">Duplizieren</span> in der Projektliste kopiert ein Projekt mit allem. Gut für wiederkehrende Veranstaltungen oder um zwei Varianten zu vergleichen.</li>
+        <li><span class="ui">💾 Als Datei</span> speichert ein Projekt als Datei (siehe Kapitel 9).</li>
+        <li><span class="ui">Löschen</span> entfernt ein Projekt endgültig. Vorher fragt die App nach.</li>
+      </ul>
+      <p>Unter <strong>Rechen-Einstellungen</strong> (unten auf der Projektseite) stellst du für dieses Projekt ein: Spannung pro Phase (Standard 230 V), cos φ (0,9), Gleichzeitigkeit (100 %), Warnung ab Auslastung (80 %) und Schieflast-Warnung ab (20 %). Was die Werte bedeuten, steht in Kapitel 11.</p>
+    </section>
+
+    <section class="card chapter" id="stromnetz">
+      <h2>3. Stromnetz aufbauen</h2>
+      <h3>Einspeisung</h3>
+      <p>Auf der Projektseite <span class="ui">+ Einspeisung</span>. Anschluss wählen und Absicherung eintragen. Bei einem einphasigen Anschluss (Schuko, CEE blau) wählst du zusätzlich die Phase.</p>
+      <h3>Unterverteilung</h3>
+      <p>Einspeisung oder Abgang öffnen. Dann gibt es zwei Wege:</p>
+      <ul>
+        <li><strong>Einen meiner Verteiler einstecken:</strong> Verteiler aus der Liste wählen, <span class="ui">+ Einfügen</span>. Er kommt mit allen Abgängen, Absicherungen und Phasen. Eigene Verteiler legst du einmal in der Bibliothek an (Kapitel 7).</li>
+        <li><span class="ui">+ Leere Unterverteilung</span>: Eingang und Absicherung wählen, dann die Abgänge eintragen.</li>
+      </ul>
+      <p>Einen Verteiler, den du im Projekt gebaut hast, kannst du mit <span class="ui">★ Als meinen Verteiler speichern</span> in die Bibliothek übernehmen.</p>
+      <h3>Abgänge</h3>
+      <p>Im Verteiler unter „Abgänge hinzufügen“: Typ wählen, Anzahl eintragen, Absicherung prüfen, <span class="ui">+ Hinzufügen</span>. Für jeden Steckertyp einmal, z. B. erst 6× Schuko, dann 2× CEE 16 A rot.</p>
+      <ul>
+        <li>Einphasige Abgänge werden reihum auf L1, L2, L3 gelegt. Stimmt das nicht mit dem Verteiler überein, den Abgang antippen und die Phase ändern.</li>
+        <li><strong>Charakteristik</strong> (B, C, D) eintragen, wenn bekannt. Sie wird für die Einschaltstrom-Warnung gebraucht. Ohne Angabe rechnet die App wie B.</li>
+        <li><strong>FI vorgeschaltet</strong> ankreuzen, wenn der Abgang über einen FI läuft. Dann prüft die App den Ableitstrom.</li>
+      </ul>
+      <p>Verfügbare Typen: Schuko 16 A, CEE 16 A blau, CEE 16/32/63/125 A rot, Powerlock, Multicore und „Sonstiges“ (ein- oder dreiphasig).</p>
+      <div class="note small">Die App meldet Fehler im Aufbau, z. B. einen dreiphasigen Abgang an einem einphasigen Verteiler, eine Phase, die am Verteiler nicht anliegt, oder eine Absicherung, die höher ist als die davor.</div>
+    </section>
+
+    <section class="card chapter" id="geraete">
+      <h2>4. Geräte eintragen</h2>
+      <h3>Weg 1: Geräte ohne Steckplatz (empfohlen)</h3>
+      <p>Auf der Projektseite steht die Liste „Geräte ohne Steckplatz“. Hier trägst du ein, was mitkommt, ohne dich schon um Abgänge zu kümmern:</p>
+      <ol>
+        <li>Gerät eintippen. Passende Geräte aus der Bibliothek werden vorgeschlagen, die Watt kommen dann mit.</li>
+        <li>Stück und Watt je Stück eintragen, <span class="ui">+ Eintragen</span> (oder Enter).</li>
+      </ol>
+      <p>1 Stück wird ein Einzelgerät, mehrere Stück werden eine Gruppe. Für eine Gruppe mit verschiedenen Geräten gibt es <span class="ui">+ Gruppe mit mehreren Geräten</span>.</p>
+      <p>Danach steckt <span class="ui">⚡ Automatisch verteilen</span> alles ein (Kapitel 5). Du kannst auch selbst einstecken: Gerät öffnen und bei <strong>Eingesteckt in</strong> einen Abgang wählen. In der Auswahl siehst du Phasen, Absicherung und ob der Abgang schon belegt ist. <span class="ui">↩ Ausstecken</span> legt ein Gerät zurück in die Liste.</p>
+      <h3>Weg 2: Direkt am Abgang</h3>
+      <p>Abgang öffnen und <span class="ui">+ Gerät</span> oder <span class="ui">+ Gruppe</span> tippen.</p>
+      <ul>
+        <li><strong>Gerät:</strong> Namen eintippen (Vorschläge aus der Bibliothek), Watt je Stück und Stück. Soll doch mehr dran hängen: <span class="ui">In Gruppe umwandeln</span>.</li>
+        <li><strong>Gruppe:</strong> Namen vergeben und unten die Geräte eintragen (Gerät, Stück, Watt je Stück, <span class="ui">+ Gerät</span>).</li>
+      </ul>
+      <h3>Stromkreise</h3>
+      <p>Eine Gruppe ohne Stromkreise liegt komplett auf einer Phase. Soll sie über mehrere Phasen laufen (z. B. eine Traverse an CEE 16 A rot), teil sie auf:</p>
+      <ul>
+        <li><span class="ui">In 2 Kreise teilen</span> oder <span class="ui">In 3 Kreise teilen</span> verteilt die Geräte gleichmäßig.</li>
+        <li><span class="ui">+ Stromkreis</span> legt einen leeren Kreis an. Bei jedem Gerät wählst du unter „Kreis“, wohin es gehört.</li>
+        <li><span class="ui">Kreise auflösen</span> macht die Aufteilung rückgängig, die Geräte bleiben.</li>
+      </ul>
+      <p>Bei „Phasen an dieser Gruppe“ legst du fest, welche Phasen die Gruppe nutzen darf. Wählbar ist nur, was am Abgang anliegt.</p>
+      <h3>Ableitstrom und Einschaltstrom</h3>
+      <p>Beim Einzelgerät gibt es den aufklappbaren Bereich „FI-Ableitstrom und Einschaltstrom“. Leer heißt: Wert aus der Bibliothek, oder unbekannt. Unbekannte Werte lösen keine Warnung aus.</p>
+      <p>Mit <span class="ui">★</span> bzw. <span class="ui">★ In die Bibliothek übernehmen</span> speicherst du ein selbst eingetipptes Gerät für später.</p>
+    </section>
+
+    <section class="card chapter" id="verteilen">
+      <h2>5. Automatisch verteilen</h2>
+      <p><span class="ui">⚡ Automatisch verteilen</span> findest du in der Projektübersicht, bei „Geräte ohne Steckplatz“ und bei jeder Last-Anzeige. Der Knopf macht zwei Dinge:</p>
+      <ol>
+        <li><strong>Einstecken:</strong> Geräte ohne Steckplatz kommen in freie, passende Abgänge.
+          <ul>
+            <li>Nur Abgänge, an denen noch nichts hängt. Was du selbst eingesteckt hast, bleibt.</li>
+            <li>Am Abgang darf keine Phase über die Reserve kommen (Standard 80 %). Passt es sonst nirgends, bis 100 %.</li>
+            <li>Einzelgeräte lieber an einphasige Abgänge, Gruppen mit mehreren Kreisen lieber an dreiphasige. Kleinste passende Absicherung zuerst.</li>
+            <li>Eine große Gruppe wird für einen dreiphasigen Abgang bei Bedarf in 3 Stromkreise geteilt.</li>
+            <li>Was nirgends passt, nennt die App und lässt es in der Liste.</li>
+          </ul></li>
+        <li><strong>Phasen ausgleichen:</strong> Alle Stromkreise, Gruppen und Einzelgeräte werden so auf L1, L2 und L3 gelegt, dass jede Absicherung möglichst gleichmäßig belastet ist.</li>
+      </ol>
+      <p>Danach erscheint unten ein Hinweis mit dem Ergebnis und <span class="ui">Rückgängig</span>. Der Knopf bleibt ein paar Sekunden sichtbar und stellt alles wieder her, wie es vorher war.</p>
+      <h3>Festpinnen 📌</h3>
+      <p>Bei jedem Gerät und Stromkreis siehst du kleine Phasen-Knöpfe. Tippst du eine Phase an, liegt der Block fest darauf (📌). Die automatische Verteilung verschiebt ihn dann nicht mehr. Noch mal auf die aktive Phase tippen löst die Fixierung.</p>
+      <p>In der Projektübersicht löst <span class="ui">📌 Alle … Fixierungen lösen</span> alle auf einmal. Die Phasen bleiben, dürfen aber wieder verschoben werden.</p>
+      <div class="note small">Einphasige Abgänge haben nur eine mögliche Phase. Was dort hängt, kann nicht verschoben werden. Zum Ausgleichen hilft dann nur Umstecken.</div>
+    </section>
+
+    <section class="card chapter" id="last">
+      <h2>6. Last und Warnungen lesen</h2>
+      <h3>Lastbalken</h3>
+      <p>Jede Einspeisung, jeder Verteiler und jeder Abgang zeigt pro Phase einen Balken mit Strom, Watt und Auslastung in Prozent.</p>
+      <ul>
+        <li>Der Balken ist so lang wie die Auslastung der Absicherung.</li>
+        <li>Der erste Strich markiert die Reserve (Standard 80 %), der zweite die Absicherung (100 %).</li>
+        <li>Bei einer Gruppe ohne eigene Absicherung zeigen die Balken nur das Verhältnis der Phasen zueinander.</li>
+      </ul>
+      <p>Im Baum und in Listen zeigt ein Punkt den Zustand: <span class="dot ok"></span> in Ordnung, <span class="dot warn"></span> Warnung, <span class="dot error"></span> Problem. Ein rotes „!“ steht für einen Fehler im Aufbau, auch weiter unten im Baum.</p>
+      <h3>Die Warnungen</h3>
+      <table>
+        <tr><th>Meldung</th><th>Bedeutung</th><th>Was tun</th></tr>
+        <tr><td><span class="dot warn"></span> über der Reserve</td><td>Eine Phase liegt über 80 % der Absicherung.</td><td>Etwas auf eine andere Phase oder einen anderen Abgang legen.</td></tr>
+        <tr><td><span class="dot error"></span> überlastet</td><td>Eine Phase liegt über 100 %. Die Sicherung kann auslösen.</td><td>Unbedingt umverteilen oder größeren Anschluss nehmen.</td></tr>
+        <tr><td><span class="dot warn"></span> Schieflast</td><td>Bei dreiphasigen Elementen: der Unterschied zwischen stärkster und schwächster Phase ist größer als 20 % der Absicherung.</td><td>⚡ Automatisch verteilen, oder Kreise umpinnen.</td></tr>
+        <tr><td><span class="dot warn"></span> keiner Phase zugeordnet</td><td>Geräte hängen schon, haben aber noch keine Phase.</td><td>⚡ Automatisch verteilen, oder Phase antippen.</td></tr>
+        <tr><td><span class="dot warn"></span>/<span class="dot error"></span> Ableitstrom</td><td>Nur bei Abgängen mit FI: Die Geräte zusammen haben viel Ableitstrom. Warnung über 9 mA (30 % eines 30-mA-FI), Fehler ab 15 mA (ab da kann der FI auslösen).</td><td>Geräte auf mehrere FI-Abgänge aufteilen.</td></tr>
+        <tr><td><span class="dot warn"></span>/<span class="dot error"></span> Einschaltstrom</td><td>Wenn alle Geräte einer Phase gleichzeitig einschalten, kann die Sicherung kommen. Grenzen: B 3- bis 5-fach, C 5- bis 10-fach, D 10- bis 20-fach des Nennstroms. Warnung ab der unteren, Fehler ab der oberen Grenze.</td><td>Nacheinander einschalten, aufteilen, oder Charakteristik prüfen.</td></tr>
+        <tr><td><span class="dot error"></span> Phase liegt nicht an</td><td>Ein Abgang oder Gerät steht auf einer Phase, die davor gar nicht ankommt.</td><td>Phase am Abgang korrigieren.</td></tr>
+        <tr><td><span class="dot warn"></span> Absicherung höher als davor</td><td>Ein Abgang ist höher abgesichert als das Element davor.</td><td>Absicherung prüfen.</td></tr>
+      </table>
+      <p>Alle Meldungen eines Projekts stehen gesammelt in der Projektübersicht, Fehler zuerst. Antippen führt zur Stelle. Steht dort „Keine Warnungen“, ist alles im grünen Bereich.</p>
+    </section>
+
+    <section class="card chapter" id="bibliothek">
+      <h2>7. Bibliothek</h2>
+      <p>Die Bibliothek erreichst du von der Startseite. Sie gilt für alle Projekte.</p>
+      <h3>Geräte</h3>
+      <p>Gerätetypen mit Hersteller, Name und maximaler Leistung laut Datenblatt. Freiwillig je Stück: <strong>FI mA</strong> (Ableitstrom) und <strong>Anlauf A</strong> (Einschaltstrom). Leer heißt unbekannt.</p>
+      <ul>
+        <li>Neues Gerät: Hersteller, Modell und Watt eintragen, <span class="ui">+ In Bibliothek speichern</span>.</li>
+        <li>Werte direkt in der Liste ändern. Ab einigen Einträgen gibt es ein Suchfeld.</li>
+        <li>Löschst du ein Gerät aus der Bibliothek, bleibt es in den Projekten mit seinen Watt erhalten.</li>
+      </ul>
+      <h3>📥 Startliste</h3>
+      <p>Über <span class="ui">📥 Startliste laden</span> übernimmst du gängige Scheinwerfer (Robe, Ayrton, GLP, Chauvet, Martin) und Ton (L-Acoustics, RCF) mit der Leistung laut Herstellerdatenblatt. Bei vielen Geräten führt ein Link direkt zum Datenblatt. Geräte, die du schon hast, werden nicht doppelt angelegt und deine eigenen Einträge nicht verändert. Einzelne Werte sind Schätzungen, wenn das Datenblatt keinen Netzwert nennt: im Zweifel nachprüfen.</p>
+      <h3>Meine Verteiler</h3>
+      <p>Deine eigenen Stromverteiler, einmal angelegt und in jedem Projekt mit einem Tipp eingesteckt.</p>
+      <ol>
+        <li><span class="ui">+ Neuer Verteiler</span>, Namen vergeben (z. B. „Verteiler 32/16 Nr. 3“).</li>
+        <li>Eingang und Absicherung wählen, bei Bedarf eine Notiz wie die Inventarnummer.</li>
+        <li>Abgänge hinzufügen wie im Projekt. Bei einphasigen Abgängen die Phase so einstellen, wie sie am Verteiler beschriftet ist.</li>
+      </ol>
+      <p>Änderungen an einem gespeicherten Verteiler wirken nur auf neue Einfügungen. Projekte, in denen er schon steckt, bleiben unverändert.</p>
+    </section>
+
+    <section class="card chapter" id="ausgabe">
+      <h2>8. Stecklisten und Schema</h2>
+      <h3>📄 Stecklisten als PDF</h3>
+      <p>Auf der Projektseite. Erzeugt ein PDF im Format A4 hoch: Seite 1 ist die Gesamtübersicht, danach folgt pro Einspeisung und pro Verteiler eine Seite mit allen Abgängen, ihrer Phase und den angeschlossenen Geräten. Große Schrift und Phasen auch als Text, damit es in Schwarz-Weiß und draußen lesbar bleibt.</p>
+      <h3>🗺️ Schema</h3>
+      <p>Zeigt das ganze Stromnetz als Zeichnung von links nach rechts: Einspeisung, Verteiler mit ihren Abgängen, angeschlossene Geräte.</p>
+      <ul>
+        <li><span class="ui">−</span> und <span class="ui">+</span> zoomen, <span class="ui">Einpassen</span> zeigt alles. Am Handy seitlich wischen.</li>
+        <li>Linien: L1 durchgezogen, L2 gestrichelt, L3 gepunktet. Eine farbige Linie ist ein einphasiger Abgang.</li>
+        <li><span class="ui">📄 PDF (A3)</span> speichert das Schema als PDF auf A3 quer.</li>
+      </ul>
+      <p>Am Handy öffnet sich zum Speichern das Teilen-Menü (z. B. „In Dateien sichern“, AirDrop, Mail). Am Laptop landet das PDF im Download-Ordner.</p>
+    </section>
+
+    <section class="card chapter" id="sichern">
+      <h2>9. Sichern und Gerät wechseln</h2>
+      <div class="note warn small">Alle Daten liegen nur in diesem Browser auf diesem Gerät. Löscht du die Browserdaten, sind die Projekte weg. Safari räumt nach längerer Nichtbenutzung manchmal selbst auf. Mach deshalb regelmäßig eine Sicherung.</div>
+      <table>
+        <tr><th>Knopf</th><th>Was gespeichert wird</th><th>Wo</th></tr>
+        <tr><td><span class="ui">💾 Projekt als Datei speichern</span></td><td>Ein Projekt</td><td>Projektseite, oder <span class="ui">💾 Als Datei</span> in der Projektliste</td></tr>
+        <tr><td><span class="ui">💾 Bibliothek als Datei speichern</span></td><td>Alle Geräte und alle eigenen Verteiler</td><td>Bibliothek</td></tr>
+        <tr><td><span class="ui">💾 Komplett-Sicherung speichern</span></td><td>Alle Projekte und die ganze Bibliothek</td><td>Startseite, Abschnitt „Sicherung“</td></tr>
+      </table>
+      <p>Ist die letzte Komplett-Sicherung älter als 14 Tage, erinnert dich die Startseite daran.</p>
+      <h3>Datei öffnen</h3>
+      <p><span class="ui">📂 Datei öffnen</span> (Startseite oder Bibliothek) lädt jede dieser Dateien. Die App erkennt selbst, was drin ist.</p>
+      <ul>
+        <li><strong>Projekt, das es schon gibt:</strong> Du wählst <span class="ui">Ersetzen</span> oder <span class="ui">Als Kopie hinzufügen</span>.</li>
+        <li><strong>Sicherung:</strong> Du wählst, ob vorhandene Projekte ersetzt, als Kopie dazugelegt oder übersprungen werden.</li>
+        <li><strong>Bibliothek:</strong> Gleichnamige Einträge werden aktualisiert, neue kommen dazu. Es wird nichts gelöscht.</li>
+      </ul>
+      <h3>Vom Laptop aufs Handy (und zurück)</h3>
+      <ol>
+        <li>Projekt oder Komplett-Sicherung als Datei speichern.</li>
+        <li>Datei rüberschicken, z. B. per AirDrop, Mail, Messenger oder Cloud.</li>
+        <li>Auf dem anderen Gerät den PowerPlaner öffnen, <span class="ui">📂 Datei öffnen</span> und die Datei wählen.</li>
+      </ol>
+    </section>
+
+    <section class="card chapter" id="offline">
+      <h2>10. Offline und als App</h2>
+      <p>Nach dem ersten Öffnen mit Internet läuft der PowerPlaner auch ohne Netz, z. B. auf dem Gelände oder in der Halle. Das gilt auch für diese Hilfe und die PDFs.</p>
+      <h3>Als App auf den Homescreen</h3>
+      <ul>
+        <li><strong>iPhone und iPad:</strong> In Safari unten auf das Teilen-Symbol tippen, dann „Zum Home-Bildschirm“.</li>
+        <li><strong>Android:</strong> In Chrome auf der Startseite <span class="ui">📲 Als App installieren</span> tippen, oder im Menü (⋮) „App installieren“ bzw. „Zum Startbildschirm hinzufügen“.</li>
+        <li><strong>Windows und Mac:</strong> In Chrome oder Edge das Installieren-Symbol rechts in der Adresszeile anklicken. In Safari auf dem Mac: Ablage › „Zum Dock hinzufügen“.</li>
+      </ul>
+      <p>Die installierte App hat ein eigenes Symbol und öffnet ohne Adresszeile. Die Daten sind dieselben wie im Browser auf diesem Gerät (auf dem iPhone kann die App einen eigenen Speicher haben: dann einmal per Datei übertragen).</p>
+      <h3>Updates</h3>
+      <p>Gibt es eine neue Version, erscheint unten „Neue Version ist da“ mit <span class="ui">Neu laden</span>. Die Versionsnummer steht oben rechts auf der Startseite.</p>
+    </section>
+
+    <section class="card chapter" id="rechnung">
+      <h2>11. So wird gerechnet</h2>
+      <p>Strom pro Phase = Leistung × Gleichzeitigkeit ÷ (Spannung × cos φ)</p>
+      <p>Mit den Standardwerten (230 V, cos φ 0,9, Gleichzeitigkeit 100 %):</p>
+      <table>
+        <tr><th>Leistung</th><th>Strom</th><th></th></tr>
+        <tr><td>1000 W</td><td>ca. 4,8 A</td><td></td></tr>
+        <tr><td>2650 W</td><td>ca. 12,8 A</td><td>80 % einer 16-A-Absicherung</td></tr>
+        <tr><td>3310 W</td><td>ca. 16 A</td><td>100 % einer 16-A-Absicherung</td></tr>
+        <tr><td>5300 W pro Phase</td><td>ca. 25,6 A</td><td>80 % von CEE 32 A</td></tr>
+      </table>
+      <table>
+        <tr><th>Einstellung</th><th>Standard</th><th>Bedeutung</th></tr>
+        <tr><td>Spannung pro Phase</td><td>230 V</td><td>Spannung zwischen Phase und N.</td></tr>
+        <tr><td>Leistungsfaktor cos φ</td><td>0,9</td><td>Rechnet Blindleistung mit ein. Kleiner Wert = mehr Strom bei gleicher Wattzahl. 1,0 nur bei rein ohmschen Lasten (Glühlicht).</td></tr>
+        <tr><td>Gleichzeitigkeit</td><td>100 %</td><td>Anteil der Geräte, die gleichzeitig voll laufen. 100 % ist die sichere Annahme.</td></tr>
+        <tr><td>Warnung ab Auslastung</td><td>80 %</td><td>Ab hier wird eine Phase gelb.</td></tr>
+        <tr><td>Schieflast-Warnung ab</td><td>20 %</td><td>Erlaubter Unterschied zwischen stärkster und schwächster Phase, gemessen an der Absicherung.</td></tr>
+      </table>
+      <p>Die Watt-Angabe eines Geräts ist die maximale Leistung laut Datenblatt. Jeder Block (Stromkreis, Gruppe ohne Kreise, Einzelgerät) liegt komplett auf einer Phase. Die Last wird von unten nach oben durch den Baum zusammengezählt und an jeder Ebene gegen deren Absicherung geprüft.</p>
+    </section>
+
+    <section class="card chapter" id="faq">
+      <h2>12. Häufige Fragen</h2>
+      <h3>„Automatisch verteilen“ ändert nichts.</h3>
+      <p>Wahrscheinlich ist alles festgepinnt (📌) oder hängt an einphasigen Abgängen, wo es nur eine Phase gibt. Fixierungen in der Projektübersicht lösen, oder Gruppen in Kreise teilen und an dreiphasige Abgänge stecken.</p>
+      <h3>Ein Gerät „passt nirgends“.</h3>
+      <p>Es gibt keinen freien Abgang, an dem es unter der Absicherung bleibt. Weitere Abgänge oder einen Verteiler hinzufügen, eine Gruppe in Kreise teilen, oder von Hand an einen größeren Abgang stecken.</p>
+      <h3>Die Phase am Abgang stimmt nicht mit dem echten Verteiler.</h3>
+      <p>Abgang antippen und die Phase ändern. Für eigene Verteiler das Gleiche einmal in der Bibliothek unter „Meine Verteiler“ machen, dann stimmt es bei jedem neuen Einfügen.</p>
+      <h3>Meine Projekte sind weg.</h3>
+      <p>Die Daten hängen am Browser und am Gerät. Anderer Browser, privates Fenster oder gelöschte Browserdaten zeigen eine leere Liste. Mit <span class="ui">📂 Datei öffnen</span> die letzte Sicherung laden. Im privaten Fenster zeigt die App einen roten Hinweis, weil dort nichts dauerhaft gespeichert wird.</p>
+      <h3>Das PDF öffnet sich nicht.</h3>
+      <p>Am Handy erscheint erst das Teilen-Menü: „In Dateien sichern“ oder eine App zum Öffnen wählen. Am Laptop im Download-Ordner nachsehen.</p>
+      <h3>Ich sehe eine alte Version.</h3>
+      <p>Seite neu laden. Hilft das nicht, App einmal ganz schließen und neu öffnen. Die Versionsnummer steht oben rechts auf der Startseite.</p>
+      <div class="note warn small"><strong>Haftung:</strong> Der PowerPlaner ist eine Planungshilfe. Die Werte beruhen auf deinen Eingaben und den Datenblatt-Angaben. Er ersetzt nicht die Prüfung vor Ort, das Messen und nicht die Verantwortung der Elektrofachkraft für den Aufbau.</div>
+    </section>
+    </div>
+
+    <footer class="no-print muted small">
+      <a href="./">‹ Zurück zum PowerPlaner</a>
+    </footer>
+  </main>
+</body>
+</html>

@@ -4,11 +4,14 @@
 // Alle übrigen Dateien tragen ?v=<Version> und ändern sich nie, deshalb zuerst aus dem Speicher.
 // Bei jedem Release wird ?v= hier mit hochgezählt (siehe README).
 
-const V = "?v=0.12.0";
+const V = "?v=0.13.0";
 const CACHE = "powerplaner-" + V.slice(3);
 const FILES = [
   "./",
   "./index.html",
+  "./hilfe.html",
+  "./hilfe/PowerPlaner-Quick-Start.pdf",
+  "./hilfe/PowerPlaner-Handbuch.pdf",
   "./manifest.webmanifest",
   "./css/style.css" + V,
   "./js/app.js" + V,
@@ -56,15 +59,16 @@ self.addEventListener("fetch", event => {
   if (url.origin !== self.location.origin) return;
 
   if (req.mode === "navigate") {
-    // Startseite: Netz zuerst (höchstens 4 Sekunden warten), sonst gespeicherte Version.
+    // Startseite bzw. Hilfe: Netz zuerst (höchstens 4 Sekunden warten), sonst gespeicherte Version.
+    const page = url.pathname.endsWith("/hilfe.html") ? "./hilfe.html" : "./index.html";
     event.respondWith((async () => {
       const cache = await caches.open(CACHE);
       try {
         const res = await withTimeout(fetch(req, { cache: "no-cache" }), 4000);
-        if (res.ok) cache.put("./index.html", res.clone());
+        if (res.ok) cache.put(page, res.clone());
         return res;
       } catch {
-        return (await cache.match("./index.html")) || (await cache.match("./")) || Response.error();
+        return (await cache.match(page)) || (await cache.match("./")) || Response.error();
       }
     })());
     return;
