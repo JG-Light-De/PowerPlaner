@@ -6,7 +6,7 @@
 import {
   PHASES, CONNECTORS, childrenOf, groupBlocks, effectiveBlockPhase, suppliedPhases,
   connectorPhaseCount, formatWatts, formatAmps,
-} from "./model.js?v=0.14.1";
+} from "./model.js?v=0.15.0";
 
 export const PHASE_COLORS = { L1: "#d32f2f", L2: "#f2b705", L3: "#1e63c6" };
 const PHASE_TINT = { L1: "#fbe4e4", L2: "#fdf3cd", L3: "#e1ebf9" };

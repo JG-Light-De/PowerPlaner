@@ -135,7 +135,7 @@
         <a class="btn primary" href="hilfe/PowerPlaner-Quick-Start.pdf" download>📄 Quick-Start als PDF (1 Seite)</a>
         <a class="btn" href="hilfe/PowerPlaner-Handbuch.pdf" download>📄 Handbuch als PDF</a>
       </div>
-      <p class="muted small">Stand: Version 0.14.0. Zum Ausdrucken einfach das PDF öffnen und drucken.</p>
+      <p class="muted small">Stand: Version 0.15.0. Zum Ausdrucken einfach das PDF öffnen und drucken.</p>
     </section>
 
     <nav class="card toc no-print" aria-label="Inhalt">
@@ -170,7 +170,7 @@
         <li><strong class="t">Verteiler einstecken</strong>
           Einspeisung öffnen. Entweder unter „Einen meiner Verteiler einstecken“ einen gespeicherten Verteiler wählen, oder <span class="ui">+ Leere Unterverteilung</span> und dann die Abgänge eintragen: Typ, Anzahl, Absicherung, <span class="ui">+ Hinzufügen</span>. Einphasige Abgänge kommen reihum auf <span class="ph l1">L1</span> <span class="ph l2">L2</span> <span class="ph l3">L3</span>. Abgang antippen, um die Phase an die Beschriftung am Verteiler anzupassen.</li>
         <li><strong class="t">Geräte eintragen</strong>
-          Zurück zum Projekt. Unter „Geräte ohne Steckplatz“ Gerät, Stück und Watt je Stück eintragen und <span class="ui">+ Eintragen</span> tippen. Beim Tippen schlägt die App Geräte aus der Bibliothek vor, die Watt kommen dann von selbst. Tipp: Einmal in der Bibliothek <span class="ui">📥 Startliste laden</span>.</li>
+          Zurück zum Projekt. Unter „Geräte ohne Steckplatz“ <span class="ui">+ Geräte auswählen</span> tippen, Geräte mit <span class="ui">+</span> antippen und Stückzahl einstellen, dann <span class="ui">In die Liste</span>. Tipp: Einmal in der Bibliothek <span class="ui">📥 Startliste laden</span>.</li>
         <li><strong class="t">⚡ Automatisch verteilen</strong>
           Steckt alle Geräte in freie, passende Abgänge und verteilt die Last so gleichmäßig wie möglich auf L1, L2 und L3. Gefällt es dir nicht: unten im Hinweis <span class="ui">Rückgängig</span>.</li>
         <li><strong class="t">Prüfen</strong>
@@ -192,7 +192,7 @@
       <h1>PowerPlaner – Handbuch</h1>
       <p>Der PowerPlaner hilft dir, den Strom für eine Veranstaltung zu planen: welche Geräte an welchem Abgang hängen, auf welcher Phase sie liegen und ob jede Absicherung hält. Am Ende bekommst du Stecklisten und ein Schema für den Aufbau.</p>
       <p>Die App läuft im Browser auf Handy, Tablet, Windows und Mac. Deine Daten bleiben auf deinem Gerät, es gibt kein Konto und keinen Server.</p>
-      <p class="print-only muted small">Online-Version mit aktuellem Stand: jg-light-de.github.io/PowerPlaner/hilfe.html · Handbuch zu Version 0.14.0</p>
+      <p class="print-only muted small">Online-Version mit aktuellem Stand: jg-light-de.github.io/PowerPlaner/hilfe.html · Handbuch zu Version 0.15.0</p>
     </section>
 
     <section class="card chapter" id="begriffe">
@@ -263,18 +263,23 @@
     <section class="card chapter" id="geraete">
       <h2>4. Geräte eintragen</h2>
       <h3>Weg 1: Geräte ohne Steckplatz (empfohlen)</h3>
-      <p>Auf der Projektseite steht die Liste „Geräte ohne Steckplatz“. Hier trägst du ein, was mitkommt, ohne dich schon um Abgänge zu kümmern:</p>
-      <ol>
-        <li>Gerät eintippen. Passende Geräte aus der Bibliothek werden vorgeschlagen, die Watt kommen dann mit.</li>
-        <li>Stück und Watt je Stück eintragen, <span class="ui">+ Eintragen</span> (oder Enter).</li>
-      </ol>
+      <p>Auf der Projektseite steht die Liste „Geräte ohne Steckplatz“. Hier trägst du ein, was mitkommt, ohne dich schon um Abgänge zu kümmern: <span class="ui">+ Geräte auswählen</span> öffnet die Geräteauswahl (Abschnitt „Die Geräteauswahl“ unten).</p>
       <p>1 Stück wird ein Einzelgerät, mehrere Stück werden eine Gruppe. Für eine Gruppe mit verschiedenen Geräten gibt es <span class="ui">+ Gruppe mit mehreren Geräten</span>.</p>
       <p>Danach steckt <span class="ui">⚡ Automatisch verteilen</span> alles ein (Kapitel 5). Du kannst auch selbst einstecken: Gerät öffnen und bei <strong>Eingesteckt in</strong> einen Abgang wählen. In der Auswahl siehst du Phasen, Absicherung und ob der Abgang schon belegt ist. <span class="ui">↩ Ausstecken</span> legt ein Gerät zurück in die Liste.</p>
       <h3>Weg 2: Direkt am Abgang</h3>
       <p>Abgang öffnen und <span class="ui">+ Gerät</span> oder <span class="ui">+ Gruppe</span> tippen.</p>
       <ul>
-        <li><strong>Gerät:</strong> Namen eintippen (Vorschläge aus der Bibliothek), Watt je Stück und Stück. Soll doch mehr dran hängen: <span class="ui">In Gruppe umwandeln</span>.</li>
-        <li><strong>Gruppe:</strong> Namen vergeben und unten die Geräte eintragen (Gerät, Stück, Watt je Stück, <span class="ui">+ Gerät</span>).</li>
+        <li><strong>Gerät:</strong> öffnet die Geräteauswahl. Wieder gilt: 1 Stück = Einzelgerät, mehrere = Gruppe. Beim Einzelgerät tauscht <span class="ui">📋 Aus der Bibliothek wählen</span> das Gerät aus. Soll doch mehr dran hängen: <span class="ui">In Gruppe umwandeln</span>.</li>
+        <li><strong>Gruppe:</strong> Namen vergeben, dann <span class="ui">+ Geräte auswählen</span> (auch je Stromkreis).</li>
+      </ul>
+      <h3>Die Geräteauswahl</h3>
+      <p>Am Handy füllt sie den ganzen Bildschirm, am Laptop öffnet sie als Fenster.</p>
+      <ul>
+        <li><strong>Suchen:</strong> Teilwörter reichen, z. B. „mega“ findet MegaPointe, „la12“ den LA12X. Mehrere Wörter grenzen weiter ein.</li>
+        <li><strong>Filter:</strong> oben die Chips für Licht, Ton und Sonstiges, darunter die Hersteller. Nochmal tippen hebt den Filter auf.</li>
+        <li><strong>Favoriten und zuletzt genutzt:</strong> Mit <span class="ui">☆</span> markierst du ein Gerät als Favorit. Favoriten und deine zuletzt gewählten Geräte stehen ganz oben, darunter alles nach Hersteller.</li>
+        <li><strong>Mehrere auf einmal:</strong> <span class="ui">+</span> antippen, mit <span class="ui">−</span> und <span class="ui">+</span> die Stückzahl einstellen. Unten siehst du die Summe in Watt. <span class="ui">Hinzufügen</span> übernimmt alles in einem Rutsch.</li>
+        <li><strong>Gerät nicht dabei:</strong> ganz unten „Eigenes eintragen“ mit Name, Watt und Kategorie. Es landet auf Wunsch gleich in der Bibliothek.</li>
       </ul>
       <h3>Stromkreise</h3>
       <p>Eine Gruppe ohne Stromkreise liegt komplett auf einer Phase. Soll sie über mehrere Phasen laufen (z. B. eine Traverse an CEE 16 A rot), teil sie auf:</p>
@@ -341,7 +346,8 @@
       <h3>Geräte</h3>
       <p>Gerätetypen mit Hersteller, Name und maximaler Leistung laut Datenblatt. Freiwillig je Stück: <strong>FI mA</strong> (Ableitstrom) und <strong>Anlauf A</strong> (Einschaltstrom). Leer heißt unbekannt.</p>
       <ul>
-        <li>Neues Gerät: Hersteller, Modell und Watt eintragen, <span class="ui">+ In Bibliothek speichern</span>.</li>
+        <li>Neues Gerät: Hersteller, Modell, Watt und Kategorie (Licht, Ton, Sonstiges) eintragen, <span class="ui">+ In Bibliothek speichern</span>.</li>
+        <li>Bei jedem Gerät lassen sich Kategorie und <span class="ui">☆ Favorit</span> direkt in der Liste ändern.</li>
         <li>Werte direkt in der Liste ändern. Ab einigen Einträgen gibt es ein Suchfeld.</li>
         <li>Löschst du ein Gerät aus der Bibliothek, bleibt es in den Projekten mit seinen Watt erhalten.</li>
       </ul>

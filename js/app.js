@@ -17,18 +17,19 @@ import {
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
   POOL_ID, poolItems, isInPool, allOutlets, isOutletFree, plugInto, autoPlace, snapshotNodes, restoreNodes,
-} from "./model.js?v=0.14.1";
+} from "./model.js?v=0.15.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
   getLastBackup, setLastBackup, replaceTemplates,
-} from "./storage.js?v=0.14.1";
+} from "./storage.js?v=0.15.0";
 import {
   buildProjectFile, buildLibraryFile, buildBackupFile, fileName, parseFile, mergeLibrary, mergeTemplates, asCopy,
-} from "./transfer.js?v=0.14.1";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.14.1";
+} from "./transfer.js?v=0.15.0";
+import { openDevicePicker, CATEGORIES, categoryOf } from "./picker.js?v=0.15.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.15.0";
 
-const APP_VERSION = "0.14.1";
+const APP_VERSION = "0.15.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -858,36 +859,18 @@ function blockPhasePicker(group, block) {
 
 function renderPool() {
   const pool = poolItems(project);
-  const datalist = knownDatalist();
-  const name = h("input", { type: "text", placeholder: "Gerät, z. B. Hazer", list: "known-devices", "aria-label": "Gerät",
-    oninput: e => { const opt = findKnownOption(e.target.value); if (opt) watts.value = opt.dataset.watts; } });
-  const qty = h("input", { type: "number", min: 1, step: 1, inputmode: "numeric", value: 1, "aria-label": "Stück" });
-  const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt", "aria-label": "Watt je Stück" });
-  const add = () => {
-    const nm = name.value.trim();
-    if (!nm) { name.focus(); return; }
-    if (!watts.value) { watts.focus(); toast("Bitte die Watt je Stück eintragen."); return; }
-    const opt = findKnownOption(nm);
-    const typeId = opt && opt.dataset.lib ? opt.dataset.lib : null;
-    const q = Math.max(1, Math.round(Number(qty.value) || 1));
-    // 1 Stück = Einzelgerät, mehrere = Gruppe (kann dann auf Kreise bzw. Phasen aufgeteilt werden)
-    const g = addNode(project, "group", POOL_ID, { single: q === 1, name: nm });
-    addDevice(project, g.id, { name: nm, watts: watts.value, qty: q, typeId });
-    scheduleSave(); render();
-    toast(q === 1 ? `„${nm}“ eingetragen.` : `Gruppe „${nm}“ mit ${q} Stück eingetragen.`);
-    setTimeout(() => document.querySelector(".pool-adder input")?.focus(), 0);
-  };
-  [name, qty, watts].forEach(el => el.addEventListener("keydown", e => { if (e.key === "Enter") { e.preventDefault(); add(); } }));
   return h("section", { class: "children pool", id: "pool" },
-    datalist,
     h("div", { class: "section-head" }, h("h2", {}, "Geräte ohne Steckplatz")),
     h("p", { class: "muted small" }, "Trag hier ein, was mitkommt. „⚡ Automatisch verteilen“ steckt es dann in freie, passende Abgänge und gleicht die Phasen aus. Du kannst Geräte auch selbst einstecken: Gerät öffnen und „Eingesteckt in“ wählen."),
     pool.length ? h("ul", { class: "child-list" }, pool.map(childRow)) : null,
-    h("div", { class: "device-adder pool-adder" },
-      name,
-      h("label", { class: "dev-num" }, h("span", {}, "Stück"), qty),
-      h("label", { class: "dev-num" }, h("span", {}, "Watt je Stück"), watts),
-      h("button", { class: "btn primary", onclick: add }, "+ Eintragen"),
+    h("div", { class: "add-row pool-adder" },
+      h("button", { class: "btn primary", onclick: async () => {
+        const picked = await openDevicePicker({ title: "Geräte ohne Steckplatz", known: knownList(), actionLabel: "In die Liste" });
+        if (!picked) return;
+        const nodes = addPickedAsNodes(POOL_ID, picked);
+        scheduleSave(); render();
+        toast(`${nodes.length} ${nodes.length === 1 ? "Eintrag" : "Einträge"} in der Liste.`);
+      } }, "+ Geräte auswählen"),
     ),
     h("div", { class: "add-row" },
       h("button", { class: "btn small", onclick: () => addAndOpen("group", POOL_ID) }, "+ Gruppe mit mehreren Geräten"),
@@ -950,7 +933,13 @@ function renderSingleDevice(node) {
     } });
   return [
     knownDatalist(),
-    field("Gerät", name, h("span", { class: "muted small" }, "Tippen, um aus der Bibliothek zu wählen. Die Watt kommen dann automatisch mit.")),
+    field("Gerät", name, h("span", { class: "muted small" }, "Name frei änderbar. Zum Wechseln des Geräts aus der Bibliothek:")),
+    h("button", { class: "btn small", onclick: async () => {
+      const picked = await openDevicePicker({ title: "Anderes Gerät wählen", single: true, known: knownList() });
+      if (!picked) return;
+      const p = picked[0];
+      upd({ name: p.name, watts: p.watts, typeId: p.typeId }, true);
+    } }, "📋 Aus der Bibliothek wählen"),
     h("div", { class: "row-3" },
       numberField("Watt je Stück", d.watts, v => upd({ watts: v }, true), { min: 0, step: 1 }),
       numberField("Stück", d.qty, v => upd({ qty: v }, true), { min: 1, step: 1 }),
@@ -1083,30 +1072,33 @@ function addToLibrary(group, d) {
 }
 
 function deviceAdder(group, circuitId) {
-  const name = h("input", { type: "text", placeholder: "Gerät, z. B. Spot 300", list: "known-devices", "aria-label": "Neues Gerät",
-    oninput: e => {
-      const opt = findKnownOption(e.target.value);
-      if (opt) watts.value = opt.dataset.watts;
-    } });
-  const qty = h("input", { type: "number", min: 1, step: 1, inputmode: "numeric", value: 1, "aria-label": "Stück" });
-  const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt", "aria-label": "Watt je Stück" });
-  const add = () => {
-    if (!name.value.trim()) { name.focus(); return; }
-    if (!watts.value) { watts.focus(); toast("Bitte die Leistung in Watt eintragen."); return; }
-    const opt = findKnownOption(name.value);
-    const typeId = opt && opt.dataset.lib ? opt.dataset.lib : null;
-    addDevice(project, group.id, { name: name.value, watts: watts.value, qty: qty.value, circuitId, typeId });
-    scheduleSave();
-    render();
-  };
-  const onEnter = e => { if (e.key === "Enter") { e.preventDefault(); add(); } };
-  [name, qty, watts].forEach(el => el.addEventListener("keydown", onEnter));
-  return h("div", { class: "device-adder" },
-    name,
-    h("label", { class: "dev-num" }, h("span", {}, "Stück"), qty),
-    h("label", { class: "dev-num" }, h("span", {}, "Watt je Stück"), watts),
-    h("button", { class: "btn primary small", onclick: add }, "+ Gerät"),
+  const circuit = circuitId ? (group.circuits || []).find(c => c.id === circuitId) : null;
+  return h("div", { class: "device-adder picker-launch" },
+    h("button", { class: "btn primary", onclick: async () => {
+      const picked = await openDevicePicker({ title: circuit ? `Geräte für ${circuit.name}` : `Geräte für ${group.name}`, known: knownList() });
+      if (!picked) return;
+      for (const d of picked) addDevice(project, group.id, { ...d, circuitId });
+      scheduleSave(); render();
+      toast(`${picked.reduce((n, d) => n + d.qty, 0)} Stück hinzugefügt.`);
+    } }, "+ Geräte auswählen"),
   );
+}
+
+// Geräte aus anderen Projekten, die (noch) nicht in der Bibliothek stehen.
+function knownList() {
+  return knownDevices([project, ...listProjects().filter(p => p.id !== project.id).map(p => loadProject(p.id)).filter(Boolean)]);
+}
+
+// Ausgewählte Geräte unter einen Abgang bzw. in die Liste „Ohne Steckplatz“ hängen:
+// 1 Stück = Einzelgerät, mehrere Stück = Gruppe mit diesem Gerät.
+function addPickedAsNodes(parentId, picked) {
+  const nodes = [];
+  for (const d of picked) {
+    const g = addNode(project, "group", parentId, { single: d.qty === 1, name: d.qty === 1 ? d.name : `${d.qty}x ${d.name}` });
+    addDevice(project, g.id, d);
+    nodes.push(g);
+  }
+  return nodes;
 }
 
 function emptyText(type) {
@@ -1178,13 +1170,14 @@ function addAndOpen(type, parentId) {
   go(projectHash(project.id, node.id));
 }
 
-function addSingleAndOpen(parentId) {
-  const node = addNode(project, "group", parentId, { single: true, name: "Gerät" });
-  addDevice(project, node.id, { name: "Gerät", watts: 0, qty: 1 });
+async function addSingleAndOpen(parentId) {
+  const parent = getNode(project, parentId);
+  const picked = await openDevicePicker({ title: parent ? `Geräte an ${parent.name}` : "Geräte auswählen", known: knownList() });
+  if (!picked) return;
+  const nodes = addPickedAsNodes(parentId, picked);
   flushSave();
-  go(projectHash(project.id, node.id));
-  const input = document.querySelector('input[list="known-devices"].big');
-  if (input) { input.focus(); input.select(); }
+  if (nodes.length === 1) go(projectHash(project.id, nodes[0].id));
+  else { render(); toast(`${nodes.length} Einträge angelegt.`); }
 }
 
 function deleteNode(node) {
@@ -1265,7 +1258,7 @@ async function exportStecklisten() {
   flushSave();
   toast("PDF wird erstellt …");
   try {
-    const { buildStecklisten } = await import("./pdf.js?v=0.14.1");
+    const { buildStecklisten } = await import("./pdf.js?v=0.15.0");
     const doc = await buildStecklisten(project, computeLoads(project, loadLibrary().devices), APP_VERSION);
     const name = fileName(project.name, "project").replace(/\.json$/, "_Stecklisten.pdf");
     const ok = await deliverBlob(doc.output("blob"), name);
@@ -1300,7 +1293,7 @@ async function renderSchema() {
     return;
   }
   const myHash = location.hash;
-  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.14.1");
+  const { layoutSchema, schemaSvg } = await import("./schema.js?v=0.15.0");
   if (location.hash !== myHash || !page.isConnected) return;
   const layout = layoutSchema(project, loadsNow);
   const holder = h("div", { class: "schema-scroll" });
@@ -1336,7 +1329,7 @@ async function exportSchema() {
   toast("PDF wird erstellt …");
   try {
     const [{ layoutSchema, buildSchemaPdf }, { loadJsPDF }] = await Promise.all([
-      import("./schema.js?v=0.14.1"), import("./pdf.js?v=0.14.1"),
+      import("./schema.js?v=0.15.0"), import("./pdf.js?v=0.15.0"),
     ]);
     const layout = layoutSchema(project, computeLoads(project, loadLibrary().devices));
     const doc = await buildSchemaPdf(project, layout, APP_VERSION, loadJsPDF);
@@ -1496,10 +1489,13 @@ function renderLibraryDevices() {
   const man = h("input", { type: "text", placeholder: "Hersteller", "aria-label": "Hersteller" });
   const name = h("input", { type: "text", placeholder: "Modell / Name", "aria-label": "Name" });
   const watts = h("input", { type: "number", min: 0, step: 1, inputmode: "numeric", placeholder: "Watt (max.)", "aria-label": "Watt" });
+  const cat = h("select", { "aria-label": "Kategorie" }, CATEGORIES.map(c => h("option", { value: c }, c)));
   const add = () => {
     if (!name.value.trim()) { name.focus(); return; }
     if (!watts.value) { watts.focus(); toast("Bitte die maximale Leistung in Watt eintragen."); return; }
-    lib.devices.push(createLibraryDevice({ manufacturer: man.value, name: name.value, watts: watts.value }));
+    const nd = createLibraryDevice({ manufacturer: man.value, name: name.value, watts: watts.value });
+    nd.category = cat.value;
+    lib.devices.push(nd);
     save(true);
     toast("Gerät gespeichert.");
     setTimeout(() => document.querySelector(".lib-adder input")?.focus(), 0);
@@ -1523,6 +1519,7 @@ function renderLibraryDevices() {
     h("div", { class: "adder lib-adder" },
       h("div", { class: "adder-title" }, "Neues Gerät"),
       h("div", { class: "row-3 lib-row" }, man, name, watts),
+      field("Kategorie", cat),
       h("button", { class: "btn primary", onclick: add }, "+ In Bibliothek speichern"),
     ),
     lib.devices.length > 6 && search,
@@ -1545,7 +1542,12 @@ function renderLibraryDevices() {
             if (!confirm(`„${libraryDisplayName(d)}“ aus der Bibliothek löschen? In Projekten bleibt es mit seinen Watt erhalten.`)) return;
             lib.devices = lib.devices.filter(x => x.id !== d.id); save(true);
           } }, "×"),
-          d.note ? h("div", { class: "lib-note muted small" }, noteWithLink(d.note)) : null,
+          h("div", { class: "lib-note muted small" },
+            h("select", { class: "lib-cat", "aria-label": "Kategorie", onchange: e => { d.category = e.target.value; save(); } },
+              CATEGORIES.map(c => h("option", { value: c, selected: categoryOf(d) === c }, c))),
+            h("button", { class: "fav-inline" + (d.favorite ? " on" : ""), title: "Favorit", "aria-label": "Favorit", "aria-pressed": d.favorite ? "true" : "false",
+              onclick: () => { d.favorite = !d.favorite; save(true); } }, d.favorite ? "★ Favorit" : "☆ Favorit"),
+            d.note ? h("span", {}, noteWithLink(d.note)) : null),
         )))
       : h("div", { class: "empty" }, h("p", {}, q ? "Nichts gefunden." : "Noch keine Geräte in der Bibliothek.")),
   );
@@ -1558,7 +1560,7 @@ function starterCard(lib) {
   const card = h("div", { class: "notice info starter-card" },
     h("p", {}, "Startliste: gängige Scheinwerfer (Robe, Ayrton, GLP, Chauvet, Martin) und Ton (L-Acoustics, RCF) mit Leistung laut Herstellerdatenblatt."),
     h("button", { class: "btn small", onclick: async () => {
-      const { STARTER_DEVICES } = await import("./starter-devices.js?v=0.14.1");
+      const { STARTER_DEVICES } = await import("./starter-devices.js?v=0.15.0");
       const fresh = STARTER_DEVICES.filter(d => !have.has(key(d)));
       if (!fresh.length) { toast("Die Startliste ist schon komplett in deiner Bibliothek."); return; }
       for (const d of fresh) {
@@ -1588,7 +1590,7 @@ function renderLibraryDistros() {
     h("div", { class: "notice info starter-card" },
       h("p", {}, "Fertige Verteiler nach Herstellerangaben (INDU Eventmaster EVM). Werden als eigene Verteiler angelegt, du kannst sie danach anpassen."),
       h("button", { class: "btn small", onclick: async () => {
-        const { STARTER_DISTROS } = await import("./starter-distros.js?v=0.14.1");
+        const { STARTER_DISTROS } = await import("./starter-distros.js?v=0.15.0");
         const have = new Set(tpls.map(t => t.name.toLowerCase()));
         const fresh = STARTER_DISTROS.filter(t => !have.has(t.name.toLowerCase()));
         if (!fresh.length) { toast("Die fertigen Verteiler sind schon alle da."); return; }
