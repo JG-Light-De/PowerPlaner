@@ -13,16 +13,17 @@ import {
   groupBlocks, groupWatts, groupDeviceCount, deviceWatts, ampsFor, formatWatts, formatAmps,
   addDevice, updateDevice, removeDevice, addCircuit, updateCircuit, removeCircuit, splitGroup, mergeGroup,
   computeLoads, effectiveBlockPhase, setBlockPhase,
+  autoDistribute, isBlockPinned, setBlockPinned, snapshotPhases, restorePhases,
   knownDevices, libraryDisplayName, createLibraryDevice, sortLibrary,
   createTemplate, templatePhases, addTemplateOutlets,
-} from "./model.js?v=0.4.0";
+} from "./model.js?v=0.5.0";
 import {
   listProjects, loadProject, saveProject, deleteProject, storageAvailable,
   listTemplates, saveTemplate, deleteTemplate, getTemplate, loadLibrary, saveLibrary,
-} from "./storage.js?v=0.4.0";
-import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.4.0";
+} from "./storage.js?v=0.5.0";
+import { h, clear, phaseBadges, formatDate } from "./dom.js?v=0.5.0";
 
-const APP_VERSION = "0.4.0";
+const APP_VERSION = "0.5.0";
 const root = document.getElementById("app");
 
 let project = null;      // aktuell geöffnetes Projekt
@@ -114,12 +115,35 @@ function render() {
 }
 
 // Kurze Rückmeldung unten am Bildschirm.
-function toast(text) {
+function toast(text, action) {
   document.querySelectorAll(".toast").forEach(t => t.remove());
-  const el = h("div", { class: "toast", role: "status" }, text);
+  const el = h("div", { class: "toast", role: "status" }, h("span", {}, text),
+    action && h("button", { class: "toast-action", onclick: () => { el.remove(); action.run(); } }, action.label));
   document.body.append(el);
-  setTimeout(() => el.classList.add("hide"), 2200);
-  setTimeout(() => el.remove(), 2800);
+  const ms = action ? 8000 : 2200;
+  setTimeout(() => el.classList.add("hide"), ms);
+  setTimeout(() => el.remove(), ms + 600);
+}
+
+// ---------- Automatisch verteilen ----------
+
+function distributeButton(extraClass = "") {
+  return h("button", { class: `btn primary distribute ${extraClass}`, onclick: runAutoDistribute }, "⚡ Automatisch verteilen");
+}
+
+function runAutoDistribute() {
+  const snap = snapshotPhases(project);
+  const res = autoDistribute(project);
+  flushSave();
+  render();
+  if (!res.distributed) {
+    toast(res.fixed ? "Alles ist festgepinnt oder hat nur eine mögliche Phase. Nichts zu verteilen." : "Noch nichts zu verteilen. Trag zuerst Geräte ein.");
+    return;
+  }
+  const n = (k, one, many) => `${k} ${k === 1 ? one : many}`;
+  const text = `${n(res.distributed, "Block", "Blöcke")} verteilt` + (res.changed ? `, ${res.changed} davon geändert` : ", nichts geändert")
+    + (res.fixed === 1 ? ". 1 festgepinnter blieb, wo er ist." : res.fixed ? `. ${res.fixed} festgepinnte blieben, wo sie sind.` : ".");
+  toast(text, { label: "Rückgängig", run: () => { restorePhases(project, snap); flushSave(); render(); toast("Verteilung rückgängig gemacht."); } });
 }
 
 // ---------- Kopfzeile ----------
@@ -631,7 +655,16 @@ function loadPanel(node) {
       h("span", { class: "load-total" }, formatWatts(r.totalWatts)),
     ),
     r.totalWatts || r.unassigned ? loadBars(node, r) : h("p", { class: "muted small" }, "Noch keine Last angeschlossen."),
+    (r.totalWatts || r.unassigned) ? h("div", { class: "load-actions" }, distributeButton("small")) : null,
   );
+}
+
+function pinnedCount() {
+  let k = 0;
+  for (const g of project.nodes.filter(n => n.type === "group")) {
+    for (const b of groupBlocks(g)) if (b.watts && isBlockPinned(g, b) && effectiveBlockPhase(project, g, b) && suppliedPhases(project, g).length > 1) k++;
+  }
+  return k;
 }
 
 function projectOverview() {
@@ -649,7 +682,17 @@ function projectOverview() {
   all.sort((a, b) => (a.level === "error" ? 0 : 1) - (b.level === "error" ? 0 : 1));
   const distros = project.nodes.filter(n => n.type === "distro");
   return h("section", { class: "overview" },
-    h("h2", {}, "Übersicht"),
+    h("div", { class: "section-head" }, h("h2", {}, "Übersicht")),
+    distributeButton("wide"),
+    h("p", { class: "muted small" }, "Verteilt alle Stromkreise, Gruppen und Einzelgeräte so gleichmäßig wie möglich. Phasen, die du selbst angetippt hast (📌), bleiben, wo sie sind."),
+    pinnedCount() > 0 && h("button", { class: "btn small", onclick: () => {
+      if (!confirm(`Alle ${pinnedCount()} festgepinnten Phasen lösen? Die Phasen bleiben, dürfen aber wieder automatisch verschoben werden.`)) return;
+      for (const g of project.nodes.filter(n => n.type === "group")) {
+        g.pinned = false;
+        for (const c of g.circuits || []) c.pinned = false;
+      }
+      scheduleSave(); render(); toast("Alle Fixierungen gelöst.");
+    } }, `📌 Alle ${pinnedCount()} Fixierungen lösen`),
     all.length
       ? h("ul", { class: "issues" }, all.map(i => h("li", { class: `notice ${i.level}` },
           h("a", { href: projectHash(project.id, i.node.id), class: "issue-link" }, i.node.name), ": ", i.text)))
@@ -674,17 +717,26 @@ function blockPhasePicker(group, block) {
   if (avail.length <= 1) {
     return avail.length ? h("span", { class: "phase-badges", title: "Phase" }, h("span", { class: `phase-badge small ${avail[0].toLowerCase()}` }, avail[0])) : null;
   }
+  // Von Hand gewählte Phase = festgepinnt: „Automatisch verteilen“ lässt sie in Ruhe.
+  const cid = block.circuit ? block.circuit.id : null;
+  const pinned = isBlockPinned(group, block) && !!current;
   return h("div", { class: "mini-phase-picker", role: "group", "aria-label": "Phase" },
     avail.map(p => h("button", {
       type: "button",
-      class: `mini-phase ${p.toLowerCase()}` + (current === p ? " active" : ""),
+      class: `mini-phase ${p.toLowerCase()}` + (current === p ? " active" : "") + (current === p && pinned ? " pinned" : ""),
       "aria-pressed": current === p ? "true" : "false",
-      title: current === p ? `Liegt auf ${p}` : `Auf ${p} legen`,
+      title: current === p ? (pinned ? `Fest auf ${p}. Antippen zum Lösen.` : `Liegt auf ${p} (automatisch). Antippen zum Festpinnen.`) : `Fest auf ${p} legen`,
       onclick: () => {
-        setBlockPhase(project, group.id, block.circuit ? block.circuit.id : null, current === p ? null : p);
+        if (current === p) {
+          setBlockPinned(project, group.id, cid, !pinned);
+          toast(pinned ? `Gelöst. Die automatische Verteilung darf diesen Block wieder verschieben.` : `Fest auf ${p}. Die automatische Verteilung lässt ihn hier.`);
+        } else {
+          setBlockPhase(project, group.id, cid, p);
+          setBlockPinned(project, group.id, cid, true);
+        }
         scheduleSave(); render();
       },
-    }, p)));
+    }, p, current === p && pinned ? h("span", { class: "pin", "aria-hidden": "true" }, "📌") : null)));
 }
 
 // ---------- Einzelgerät (direkt am Abgang, z. B. Nebelmaschine) ----------

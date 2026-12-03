@@ -694,3 +694,142 @@ function loadIssues(node, r, s) {
   }
   return issues;
 }
+
+// ---------- Automatische Verteilung (Schritt 4) ----------
+// Idee in einfachen Worten:
+// 1. Alle Blöcke sammeln (Stromkreise, ganze Gruppen, Einzelgeräte).
+//    Blöcke mit nur einer möglichen Phase und von Hand festgepinnte Blöcke bleiben, wo sie sind.
+// 2. Die übrigen Blöcke von groß nach klein auf die Phase legen, die für alle Ebenen darüber
+//    (Abgang, Verteiler, Einspeisung) am besten passt.
+// 3. Danach noch ein paar Runden nachbessern: Würde ein Block auf einer anderen Phase das Ganze
+//    gleichmäßiger machen, wird er umgesetzt.
+// „Am besten passt“ heißt: Summe der Auslastungen zum Quadrat über alle Ebenen möglichst klein,
+// plus ein starker Aufschlag, sobald eine Phase über die Reserve kommt. Dadurch werden kleine
+// Absicherungen (z. B. 16-A-Abgang) automatisch wichtiger genommen als die große Einspeisung.
+
+export function isBlockPinned(group, block) {
+  return !!(block.circuit ? block.circuit.pinned : group.pinned);
+}
+
+export function setBlockPinned(project, groupId, circuitId, pinned) {
+  const g = getNode(project, groupId);
+  if (!g) return;
+  if (circuitId) {
+    const c = (g.circuits || []).find(x => x.id === circuitId);
+    if (c) c.pinned = pinned;
+  } else {
+    g.pinned = pinned;
+  }
+  touch(project);
+}
+
+// Merkt sich alle Blockphasen, um eine Verteilung rückgängig zu machen.
+export function snapshotPhases(project) {
+  return project.nodes.filter(n => n.type === "group").map(g => ({
+    id: g.id, phase: g.phase ?? null, pinned: !!g.pinned,
+    circuits: (g.circuits || []).map(c => ({ id: c.id, phase: c.phase ?? null, pinned: !!c.pinned })),
+  }));
+}
+
+export function restorePhases(project, snap) {
+  for (const s of snap) {
+    const g = getNode(project, s.id);
+    if (!g) continue;
+    g.phase = s.phase; g.pinned = s.pinned;
+    for (const cs of s.circuits) {
+      const c = (g.circuits || []).find(x => x.id === cs.id);
+      if (c) { c.phase = cs.phase; c.pinned = cs.pinned; }
+    }
+  }
+  touch(project);
+}
+
+export function autoDistribute(project) {
+  const s = { ...DEFAULT_SETTINGS, ...project.settings };
+  const wattsPerAmp = (s.voltage * s.cosPhi) / s.simultaneity;
+
+  // Ebenen mit Absicherung, auf denen die Last gezählt wird
+  const levels = new Map();   // id -> { cap: Watt bei voller Absicherung, load: {L1,L2,L3} }
+  const levelOf = node => {
+    if (!levels.has(node.id)) {
+      levels.set(node.id, { cap: (Number(node.fuse) || 0) * wattsPerAmp, load: { L1: 0, L2: 0, L3: 0 } });
+    }
+    return levels.get(node.id);
+  };
+
+  const fixed = [];
+  const free = [];
+  for (const g of project.nodes.filter(n => n.type === "group")) {
+    const avail = suppliedPhases(project, g);
+    const ups = ancestors(project, g).filter(a => a.type !== "group" && Number(a.fuse) > 0).map(levelOf);
+    for (const b of groupBlocks(g)) {
+      if (!b.watts) continue;
+      const item = { group: g, block: b, avail, ups, watts: b.watts };
+      const current = effectiveBlockPhase(project, g, b);
+      if (avail.length <= 1 || (isBlockPinned(g, b) && current)) {
+        item.phase = current;
+        fixed.push(item);
+      } else if (avail.length) {
+        free.push(item);
+      }
+    }
+  }
+
+  const term = (w, cap) => {
+    if (cap <= 0) return 0;
+    const u = w / cap;
+    const over = Math.max(0, u - s.reserve);
+    const full = Math.max(0, u - 1);
+    return u * u + 20 * over * over + 200 * full * full;
+  };
+  // Kostenänderung, wenn ein Block mit w Watt auf Phase p hinzukommt (w negativ = wegnehmen)
+  const delta = (item, p, w) => item.ups.reduce((sum, lv) => sum + term(lv.load[p] + w, lv.cap) - term(lv.load[p], lv.cap), 0);
+  const apply = (item, p, w) => { for (const lv of item.ups) lv.load[p] += w; };
+
+  for (const f of fixed) if (f.phase) apply(f, f.phase, f.watts);
+
+  // Größte zuerst. Bei gleicher Größe die mit weniger Auswahl zuerst.
+  free.sort((a, b) => b.watts - a.watts || a.avail.length - b.avail.length);
+  for (const item of free) {
+    let best = null, bestCost = Infinity;
+    for (const p of item.avail) {
+      // kleiner Bonus für die bisherige Phase, damit sich ohne Grund nichts ändert
+      const prev = effectiveBlockPhase(project, item.group, item.block);
+      const c = delta(item, p, item.watts) - (p === prev ? 1e-9 : 0);
+      if (c < bestCost) { bestCost = c; best = p; }
+    }
+    item.phase = best;
+    apply(item, best, item.watts);
+  }
+
+  // Nachbessern
+  for (let round = 0; round < 6; round++) {
+    let improved = false;
+    for (const item of free) {
+      const remove = delta(item, item.phase, -item.watts);
+      for (const p of item.avail) {
+        if (p === item.phase) continue;
+        apply(item, item.phase, -item.watts);
+        const gain = remove + delta(item, p, item.watts);
+        apply(item, item.phase, item.watts);
+        if (gain < -1e-9) {
+          apply(item, item.phase, -item.watts);
+          item.phase = p;
+          apply(item, p, item.watts);
+          improved = true;
+          break;
+        }
+      }
+    }
+    if (!improved) break;
+  }
+
+  let changed = 0;
+  for (const item of free) {
+    const before = effectiveBlockPhase(project, item.group, item.block);
+    if (before !== item.phase) changed++;
+    setBlockPhase(project, item.group.id, item.block.circuit ? item.block.circuit.id : null, item.phase);
+  }
+  touch(project);
+  return { distributed: free.length, changed, fixed: fixed.filter(f => f.avail.length > 1).length };
+}
